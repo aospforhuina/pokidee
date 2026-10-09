@@ -391,12 +391,14 @@ static struct pokidee_toplevel *desktop_toplevel_at(
 
 	*surface = scene_surface->surface;
 	/* Find the node corresponding to the pokidee_toplevel at the root of this
-	 * surface tree, it is the only one for which we set the data field. */
+	 * surface tree, it is the only one for which we set the data field. Layer
+	 * surfaces have no such ancestor, so the walk can reach the root: return
+	 * NULL in that case (the surface is still reported for pointer focus). */
 	struct wlr_scene_tree *tree = node->parent;
 	while (tree != NULL && tree->node.data == NULL) {
 		tree = tree->node.parent;
 	}
-	return tree->node.data;
+	return tree == NULL ? NULL : tree->node.data;
 }
 
 static void reset_cursor_mode(struct pokidee_server *server) {
