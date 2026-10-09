@@ -14,6 +14,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
@@ -39,11 +40,16 @@ struct pokidee_server {
 	struct wlr_allocator *allocator;
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
+	struct wlr_scene_tree *toplevel_tree;
+	struct wlr_scene_tree *layer_tree;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_list toplevels;
+
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -68,6 +74,14 @@ struct pokidee_server {
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs;
 	struct wl_listener new_output;
+};
+
+struct pokidee_layer_surface {
+	struct wlr_layer_surface_v1 *layer_surface;
+	struct wlr_scene_layer_surface_v1 *scene;
+
+	struct wl_listener surface_commit;
+	struct wl_listener destroy;
 };
 
 struct pokidee_output {
@@ -810,7 +824,7 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->server = server;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	toplevel->scene_tree =
-		wlr_scene_xdg_surface_create(&toplevel->server->scene->tree, xdg_toplevel->base);
+		wlr_scene_xdg_surface_create(toplevel->server->toplevel_tree, xdg_toplevel->base);
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
 
@@ -882,6 +896,64 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 	popup->destroy.notify = xdg_popup_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
+}
+
+static void layer_surface_handle_commit(
+		struct wl_listener *listener, void *data) {
+	struct pokidee_layer_surface *layer_surface =
+		wl_container_of(listener, layer_surface, surface_commit);
+	struct wlr_layer_surface_v1 *wlr_layer_surface = layer_surface->layer_surface;
+
+	/* Only the initial commit is configured: wlroots asserts the surface is
+	 * initialized before configure, and re-configuring on every commit loops. */
+	if (!wlr_layer_surface->initial_commit) {
+		return;
+	}
+
+	struct wlr_output *output = wlr_layer_surface->output;
+	if (output == NULL) {
+		return;
+	}
+
+	struct wlr_box full_area = {0};
+	wlr_output_effective_resolution(output, &full_area.width, &full_area.height);
+	struct wlr_box usable_area = full_area;
+	wlr_scene_layer_surface_v1_configure(layer_surface->scene, &full_area,
+		&usable_area);
+}
+
+static void layer_surface_handle_destroy(
+		struct wl_listener *listener, void *data) {
+	struct pokidee_layer_surface *layer_surface =
+		wl_container_of(listener, layer_surface, destroy);
+	wl_list_remove(&layer_surface->surface_commit.link);
+	wl_list_remove(&layer_surface->destroy.link);
+	free(layer_surface);
+}
+
+static void server_new_layer_surface(struct wl_listener *listener, void *data) {
+	struct pokidee_server *server =
+		wl_container_of(listener, server, new_layer_surface);
+	struct wlr_layer_surface_v1 *wlr_layer_surface = data;
+
+	/* The client may not have picked an output; assign the first one. */
+	if (wlr_layer_surface->output == NULL && !wl_list_empty(&server->outputs)) {
+		struct pokidee_output *output =
+			wl_container_of(server->outputs.next, output, link);
+		wlr_layer_surface->output = output->wlr_output;
+	}
+
+	struct pokidee_layer_surface *layer_surface =
+		calloc(1, sizeof(*layer_surface));
+	layer_surface->layer_surface = wlr_layer_surface;
+	layer_surface->scene = wlr_scene_layer_surface_v1_create(
+		server->layer_tree, wlr_layer_surface);
+
+	layer_surface->surface_commit.notify = layer_surface_handle_commit;
+	wl_signal_add(&wlr_layer_surface->surface->events.commit,
+		&layer_surface->surface_commit);
+	layer_surface->destroy.notify = layer_surface_handle_destroy;
+	wl_signal_add(&wlr_layer_surface->events.destroy, &layer_surface->destroy);
 }
 
 int main(int argc, char *argv[]) {
@@ -971,6 +1043,12 @@ int main(int argc, char *argv[]) {
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 
+	/* Application windows and layer-shell surfaces (top bar, dock, background)
+	 * live in separate trees; the layer tree is created second so it renders
+	 * on top of windows. */
+	server.toplevel_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.layer_tree = wlr_scene_tree_create(&server.scene->tree);
+
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
@@ -981,6 +1059,12 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
 	server.new_xdg_popup.notify = server_new_xdg_popup;
 	wl_signal_add(&server.xdg_shell->events.new_popup, &server.new_xdg_popup);
+
+	/* Layer shell: the protocol desktop UI (top bar, dock, background) uses to
+	 * attach to the compositor. */
+	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 4);
+	server.new_layer_surface.notify = server_new_layer_surface;
+	wl_signal_add(&server.layer_shell->events.new_surface, &server.new_layer_surface);
 
 	/*
 	 * Creates a cursor, which is a wlroots utility for tracking the cursor

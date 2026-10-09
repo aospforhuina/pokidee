@@ -1,2 +1,3 @@
 compositor/pokidee
+compositor/wlr-layer-shell-unstable-v1-protocol.h
 *.o
