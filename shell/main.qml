@@ -17,6 +17,7 @@ Window {
     LayerShell.Window.exclusionZone: 0 // float over windows, reserve no space
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
 
+    visible: true
     flags: Qt.FramelessWindowHint
     color: "transparent"
 
