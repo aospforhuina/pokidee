@@ -1,4 +1,6 @@
 compositor/pokidee
 compositor/wlr-layer-shell-unstable-v1-protocol.h
+shell/pokidee-shell
+shell/main.moc
 *.o
 lastnight.txt

@@ -15,6 +15,7 @@ trap 'exit 130' INT TERM
 	git -C "$ROOT" pull --ff-only || echo "pull 실패 — 로컬 코드로 계속"
 	echo "=== build ==="
 	make -C "$ROOT/compositor"
+	make -C "$ROOT/shell"
 	echo "=== run ==="
 } 2>&1 | tee -a "$LOG"
 

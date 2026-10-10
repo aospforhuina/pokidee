@@ -3,8 +3,8 @@ pragma ComponentBehavior: Bound
 // Pokidee dock — a floating, fully custom-drawn dock.
 //
 // Everything here is drawn from primitives (Rectangle/Row/Text): no Qt Quick
-// Controls, so the look is entirely ours. Icons are placeholders for now;
-// launching and magnification come later.
+// Controls, so the look is entirely ours. Only launching apps is delegated to
+// the C++ side (`launcher.launch`).
 import QtQuick
 import org.kde.layershell as LayerShell
 
@@ -22,12 +22,19 @@ Window {
     color: "transparent"
 
     readonly property int iconSize: 48
-    readonly property int iconCount: 6
     readonly property int gap: 10
     readonly property int pad: 10
     readonly property int bottomInset: 8 // visual gap under the dock
 
-    width: iconCount * iconSize + (iconCount - 1) * gap + 2 * pad
+    // What each icon launches. Edit freely.
+    ListModel {
+        id: apps
+        ListElement { name: "Terminal"; command: "foot" }
+        ListElement { name: "Launcher"; command: "fuzzel" }
+        ListElement { name: "Editor"; command: "foot -e vim" }
+    }
+
+    width: apps.count * iconSize + (apps.count - 1) * gap + 2 * pad
     height: iconSize + 2 * pad + bottomInset
 
     Rectangle {
@@ -43,28 +50,40 @@ Window {
             spacing: root.gap
 
             Repeater {
-                model: root.iconCount
+                model: apps
 
                 delegate: Rectangle {
                     id: icon
                     required property int index
+                    required property string name
+                    required property string command
 
                     width: root.iconSize
                     height: root.iconSize
                     radius: 12
-                    color: hovered.hovered ? "#3a3a3c" : "#2c2c2e"
+                    color: tap.pressed ? "#4a4a4c"
+                         : hovered.hovered ? "#3a3a3c" : "#2c2c2e"
+                    scale: tap.pressed ? 0.92 : 1.0
 
                     Behavior on color {
                         ColorAnimation { duration: 120 }
                     }
+                    Behavior on scale {
+                        NumberAnimation { duration: 90 }
+                    }
 
                     HoverHandler { id: hovered }
 
+                    TapHandler {
+                        id: tap
+                        onTapped: launcher.launch(icon.command)
+                    }
+
                     Text {
                         anchors.centerIn: parent
-                        text: icon.index + 1
+                        text: icon.name.charAt(0)
                         color: "#f2f2f7"
-                        font.pixelSize: 18
+                        font.pixelSize: 20
                     }
                 }
             }
