@@ -13,6 +13,7 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 QT_QPA_PLATFORM=wayland \
 QT_WAYLAND_SHELL_INTEGRATION=layer-shell \
 QT_QUICK_BACKEND=software \
+WAYLAND_DEBUG=1 \
 	/usr/lib/qt6/bin/qml "$ROOT/shell/main.qml" >/tmp/dock.log 2>&1 &
 
 # 디버깅용 터미널. dock 안 뜨면 여기서 cat /tmp/dock.log
