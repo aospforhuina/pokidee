@@ -4,7 +4,9 @@
 ROOT=$(cd "$(dirname "$0")" && pwd)
 
 # Dock (layer-shell). 죽으면 /tmp/dock.log 에 이유가 남는다.
-QT_QPA_PLATFORM=wayland /usr/lib/qt6/bin/qml "$ROOT/shell/main.qml" >/tmp/dock.log 2>&1 &
+# QT_QUICK_BACKEND=software: VM엔 GPU가 없어서 EGL이 안 뜬다 → CPU로 그린다.
+QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software \
+	/usr/lib/qt6/bin/qml "$ROOT/shell/main.qml" >/tmp/dock.log 2>&1 &
 
 # 디버깅용 터미널. dock 안 뜨면 여기서 cat /tmp/dock.log
 foot
