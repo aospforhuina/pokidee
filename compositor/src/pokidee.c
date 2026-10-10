@@ -50,6 +50,7 @@ struct pokidee_server {
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
+	struct wl_list layer_surfaces;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -80,6 +81,7 @@ struct pokidee_layer_surface {
 	struct pokidee_server *server;
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_layer_surface_v1 *scene;
+	struct wl_list link;
 
 	struct wl_listener surface_commit;
 	struct wl_listener map;
@@ -853,6 +855,41 @@ static void xdg_toplevel_request_fullscreen(
 	}
 }
 
+/* What is left of the output once the exclusive zones of mapped layer surfaces
+ * (the top bar, ...) are reserved. New toplevels start here so the bar does not
+ * cover them. */
+static struct wlr_box output_usable_area(struct pokidee_server *server,
+		struct wlr_output *output) {
+	struct wlr_box box = {0};
+	wlr_output_effective_resolution(output, &box.width, &box.height);
+
+	struct pokidee_layer_surface *layer_surface;
+	wl_list_for_each(layer_surface, &server->layer_surfaces, link) {
+		struct wlr_layer_surface_v1 *ls = layer_surface->layer_surface;
+		if (ls->output != output || !ls->surface->mapped ||
+				ls->current.exclusive_zone <= 0) {
+			continue;
+		}
+		int zone = ls->current.exclusive_zone;
+		uint32_t anchor = ls->current.anchor;
+		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) {
+			box.y += zone;
+			box.height -= zone;
+		}
+		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) {
+			box.height -= zone;
+		}
+		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
+			box.x += zone;
+			box.width -= zone;
+		}
+		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
+			box.width -= zone;
+		}
+	}
+	return box;
+}
+
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
 	struct pokidee_server *server = wl_container_of(listener, server, new_xdg_toplevel);
@@ -866,6 +903,15 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		wlr_scene_xdg_surface_create(toplevel->server->toplevel_tree, xdg_toplevel->base);
 	toplevel->scene_tree->node.data = toplevel;
 	xdg_toplevel->base->data = toplevel->scene_tree;
+
+	/* Place it inside the area the shell's bar leaves free. */
+	if (!wl_list_empty(&server->outputs)) {
+		struct pokidee_output *output =
+			wl_container_of(server->outputs.next, output, link);
+		struct wlr_box usable = output_usable_area(server, output->wlr_output);
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			usable.x, usable.y);
+	}
 
 	/* Listen to the various events it can emit */
 	toplevel->map.notify = xdg_toplevel_map;
@@ -969,6 +1015,7 @@ static void layer_surface_handle_destroy(
 	wl_list_remove(&layer_surface->map.link);
 	wl_list_remove(&layer_surface->unmap.link);
 	wl_list_remove(&layer_surface->destroy.link);
+	wl_list_remove(&layer_surface->link);
 	free(layer_surface);
 }
 
@@ -1013,6 +1060,7 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 	layer_surface->scene = wlr_scene_layer_surface_v1_create(
 		server->layer_tree, wlr_layer_surface);
 	wlr_layer_surface->data = layer_surface;
+	wl_list_insert(&server->layer_surfaces, &layer_surface->link);
 
 	layer_surface->surface_commit.notify = layer_surface_handle_commit;
 	wl_signal_add(&wlr_layer_surface->surface->events.commit,
@@ -1133,6 +1181,7 @@ int main(int argc, char *argv[]) {
 
 	/* Layer shell: the protocol desktop UI (top bar, dock, background) uses to
 	 * attach to the compositor. */
+	wl_list_init(&server.layer_surfaces);
 	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 4);
 	server.new_layer_surface.notify = server_new_layer_surface;
 	wl_signal_add(&server.layer_shell->events.new_surface, &server.new_layer_surface);
