@@ -77,10 +77,13 @@ struct pokidee_server {
 };
 
 struct pokidee_layer_surface {
+	struct pokidee_server *server;
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_layer_surface_v1 *scene;
 
 	struct wl_listener surface_commit;
+	struct wl_listener map;
+	struct wl_listener unmap;
 	struct wl_listener destroy;
 };
 
@@ -161,6 +164,28 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	 * track of this and automatically send key events to the appropriate
 	 * clients without additional work on your part.
 	 */
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+	}
+}
+
+static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
+	/* Keyboard focus for a layer surface (top bar search, launcher, ...). */
+	struct wlr_seat *seat = layer_surface->server->seat;
+	struct wlr_surface *surface = layer_surface->layer_surface->surface;
+	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
+	if (prev_surface == surface) {
+		return;
+	}
+	if (prev_surface != NULL) {
+		struct wlr_xdg_toplevel *prev_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
+		if (prev_toplevel != NULL) {
+			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+		}
+	}
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	if (keyboard != NULL) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
@@ -559,7 +584,19 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		struct wlr_surface *surface = NULL;
 		struct pokidee_toplevel *toplevel = desktop_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
-		focus_toplevel(toplevel);
+		if (toplevel != NULL) {
+			focus_toplevel(toplevel);
+		} else if (surface != NULL) {
+			/* A layer surface (top bar, dock, launcher) may take keyboard
+			 * focus on demand when clicked. */
+			struct wlr_layer_surface_v1 *layer =
+				wlr_layer_surface_v1_try_from_wlr_surface(surface);
+			if (layer != NULL && layer->data != NULL &&
+					layer->current.keyboard_interactive ==
+					ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND) {
+				focus_layer_surface(layer->data);
+			}
+		}
 	}
 }
 
@@ -929,8 +966,32 @@ static void layer_surface_handle_destroy(
 	struct pokidee_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, destroy);
 	wl_list_remove(&layer_surface->surface_commit.link);
+	wl_list_remove(&layer_surface->map.link);
+	wl_list_remove(&layer_surface->unmap.link);
 	wl_list_remove(&layer_surface->destroy.link);
 	free(layer_surface);
+}
+
+static void layer_surface_handle_map(
+		struct wl_listener *listener, void *data) {
+	struct pokidee_layer_surface *layer_surface =
+		wl_container_of(listener, layer_surface, map);
+	/* An exclusive layer surface (e.g. a launcher) grabs the keyboard. */
+	if (layer_surface->layer_surface->current.keyboard_interactive ==
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+		focus_layer_surface(layer_surface);
+	}
+}
+
+static void layer_surface_handle_unmap(
+		struct wl_listener *listener, void *data) {
+	struct pokidee_layer_surface *layer_surface =
+		wl_container_of(listener, layer_surface, unmap);
+	struct wlr_seat *seat = layer_surface->server->seat;
+	if (seat->keyboard_state.focused_surface ==
+			layer_surface->layer_surface->surface) {
+		wlr_seat_keyboard_notify_clear_focus(seat);
+	}
 }
 
 static void server_new_layer_surface(struct wl_listener *listener, void *data) {
@@ -947,13 +1008,21 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 
 	struct pokidee_layer_surface *layer_surface =
 		calloc(1, sizeof(*layer_surface));
+	layer_surface->server = server;
 	layer_surface->layer_surface = wlr_layer_surface;
 	layer_surface->scene = wlr_scene_layer_surface_v1_create(
 		server->layer_tree, wlr_layer_surface);
+	wlr_layer_surface->data = layer_surface;
 
 	layer_surface->surface_commit.notify = layer_surface_handle_commit;
 	wl_signal_add(&wlr_layer_surface->surface->events.commit,
 		&layer_surface->surface_commit);
+	layer_surface->map.notify = layer_surface_handle_map;
+	wl_signal_add(&wlr_layer_surface->surface->events.map,
+		&layer_surface->map);
+	layer_surface->unmap.notify = layer_surface_handle_unmap;
+	wl_signal_add(&wlr_layer_surface->surface->events.unmap,
+		&layer_surface->unmap);
 	layer_surface->destroy.notify = layer_surface_handle_destroy;
 	wl_signal_add(&wlr_layer_surface->events.destroy, &layer_surface->destroy);
 }
