@@ -943,13 +943,6 @@ static void layer_surface_handle_commit(
 		wl_container_of(listener, layer_surface, surface_commit);
 	struct wlr_layer_surface_v1 *wlr_layer_surface = layer_surface->layer_surface;
 
-	wlr_log(WLR_DEBUG, "layer commit: initial=%d layer=%d desired=%ux%u anchors=%u excl=%d",
-		wlr_layer_surface->initial_commit, (int)wlr_layer_surface->current.layer,
-		wlr_layer_surface->current.desired_width,
-		wlr_layer_surface->current.desired_height,
-		wlr_layer_surface->current.anchor,
-		wlr_layer_surface->current.exclusive_zone);
-
 	/* Only the initial commit is configured: wlroots asserts the surface is
 	 * initialized before configure, and re-configuring on every commit loops. */
 	if (!wlr_layer_surface->initial_commit) {
