@@ -49,6 +49,7 @@ struct pokidee_server {
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_listener new_decoration;
+	struct wlr_xdg_decoration_manager_v1 *decoration_manager;
 	struct wl_list toplevels;
 
 	struct wlr_layer_shell_v1 *layer_shell;
@@ -150,6 +151,8 @@ struct pokidee_popup {
  * bar?". We keep our own struct only to own the listeners. */
 struct pokidee_decoration {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	bool mode_sent;      /* has the client been told our choice yet? */
+	bool server_side;    /* the choice we sent, or are about to send */
 	struct wl_listener request_mode;
 	struct wl_listener destroy;
 };
@@ -182,6 +185,9 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 		bool minimized);
 static void begin_interactive(struct pokidee_toplevel *toplevel,
 		enum pokidee_cursor_mode mode, uint32_t edges);
+static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
+		struct wlr_xdg_toplevel *xdg_toplevel);
+static void decoration_apply_mode(struct pokidee_decoration *decoration);
 
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
@@ -1017,6 +1023,14 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	 * whenever it likes, so this cannot be done once at creation. */
 	wlr_scene_rect_set_size(toplevel->titlebar_bar,
 		toplevel->xdg_toplevel->base->geometry.width, TITLEBAR_H);
+
+	/* A decoration asked for before this window's first commit could not be
+	 * answered yet; now it can. */
+	struct pokidee_decoration *decoration =
+		decoration_for(toplevel->server, toplevel->xdg_toplevel);
+	if (decoration != NULL) {
+		decoration_apply_mode(decoration);
+	}
 }
 
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -1308,20 +1322,45 @@ static void toplevel_set_titlebar(struct pokidee_toplevel *toplevel, bool shown)
 		toplevel->titlebar_height);
 }
 
+/* The decoration object a client created for this toplevel, if any. Found
+ * through the manager's list rather than a back-pointer on the toplevel, so
+ * neither side can dangle when the other is destroyed. */
+static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
+		struct wlr_xdg_toplevel *xdg_toplevel) {
+	struct wlr_xdg_toplevel_decoration_v1 *deco;
+	wl_list_for_each(deco, &server->decoration_manager->decorations, link) {
+		if (deco->toplevel == xdg_toplevel) {
+			return deco->data;
+		}
+	}
+	return NULL;
+}
+
 static void decoration_apply_mode(struct pokidee_decoration *decoration) {
 	struct wlr_xdg_toplevel_decoration_v1 *deco = decoration->decoration;
 	/* A client that insists on its own decorations keeps them. Drawing a bar
 	 * on top of one would leave two, which is worse than none. */
 	bool server_side = deco->requested_mode !=
 		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
-	wlr_xdg_toplevel_decoration_v1_set_mode(deco, server_side
-		? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-		: WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 
 	struct pokidee_toplevel *toplevel = toplevel_from_xdg(deco->toplevel);
 	if (toplevel != NULL) {
 		toplevel_set_titlebar(toplevel, server_side);
 	}
+	if (decoration->mode_sent && decoration->server_side == server_side) {
+		return;
+	}
+	/* set_mode() schedules a configure, and wlroots asserts if that happens
+	 * before the surface has committed once — which is exactly when clients
+	 * ask for their decoration. The initial commit calls us back. */
+	if (!deco->toplevel->base->initialized) {
+		return;
+	}
+	wlr_xdg_toplevel_decoration_v1_set_mode(deco, server_side
+		? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+		: WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+	decoration->mode_sent = true;
+	decoration->server_side = server_side;
 }
 
 static void decoration_request_mode(struct wl_listener *listener, void *data) {
@@ -1339,9 +1378,9 @@ static void decoration_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void server_new_xdg_decoration(struct wl_listener *listener, void *data) {
-	/* A client asking who draws its title bar. The initial answer arrives right
-	 * after this signal, so `request_mode` does the real work; we only set up
-	 * the bookkeeping here. */
+	/* A client asking who draws its title bar. The answer usually cannot be
+	 * sent yet — see decoration_apply_mode() — so this mostly sets up the
+	 * bookkeeping and lets the toplevel's commit finish the job. */
 	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
 	struct pokidee_decoration *decoration = calloc(1, sizeof(*decoration));
 	decoration->decoration = deco;
@@ -1653,10 +1692,10 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.xdg_shell->events.new_popup, &server.new_xdg_popup);
 	/* Advertising xdg-decoration is what stops clients from drawing their own
 	 * title bars: without it they all fall back to client-side decorations. */
-	struct wlr_xdg_decoration_manager_v1 *decoration_manager =
+	server.decoration_manager =
 		wlr_xdg_decoration_manager_v1_create(server.wl_display);
 	server.new_decoration.notify = server_new_xdg_decoration;
-	wl_signal_add(&decoration_manager->events.new_toplevel_decoration,
+	wl_signal_add(&server.decoration_manager->events.new_toplevel_decoration,
 		&server.new_decoration);
 
 	/* Layer shell: the protocol desktop UI (top bar, dock, background) uses to
