@@ -10,6 +10,3 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software \
 QT_ASSUME_STDERR_HAS_CONSOLE=1 \
 	"$ROOT/shell/pokidee-shell" "$ROOT/shell/main.qml" >/tmp/dock.log 2>&1 &
-
-# 디버깅용 터미널. dock 안 뜨면 여기서 cat /tmp/dock.log
-foot
