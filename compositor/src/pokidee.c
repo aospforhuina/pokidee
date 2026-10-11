@@ -151,8 +151,7 @@ struct pokidee_popup {
  * bar?". We keep our own struct only to own the listeners. */
 struct pokidee_decoration {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
-	bool mode_sent;      /* has the client been told our choice yet? */
-	bool server_side;    /* the choice we sent, or are about to send */
+	bool mode_sent;      /* has the client been told server-side yet? */
 	struct wl_listener request_mode;
 	struct wl_listener destroy;
 };
@@ -1338,16 +1337,15 @@ static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
 
 static void decoration_apply_mode(struct pokidee_decoration *decoration) {
 	struct wlr_xdg_toplevel_decoration_v1 *deco = decoration->decoration;
-	/* A client that insists on its own decorations keeps them. Drawing a bar
-	 * on top of one would leave two, which is worse than none. */
-	bool server_side = deco->requested_mode !=
-		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
-
+	/* We always take the title bar, even when the client would rather draw its
+	 * own: one look for every window beats a mix. Asking for CLIENT_SIDE is a
+	 * preference, not a refusal — the protocol gives the compositor the last
+	 * word — and a client that gets SERVER_SIDE drops its own frame. */
 	struct pokidee_toplevel *toplevel = toplevel_from_xdg(deco->toplevel);
 	if (toplevel != NULL) {
-		toplevel_set_titlebar(toplevel, server_side);
+		toplevel_set_titlebar(toplevel, true);
 	}
-	if (decoration->mode_sent && decoration->server_side == server_side) {
+	if (decoration->mode_sent) {
 		return;
 	}
 	/* set_mode() schedules a configure, and wlroots asserts if that happens
@@ -1356,11 +1354,9 @@ static void decoration_apply_mode(struct pokidee_decoration *decoration) {
 	if (!deco->toplevel->base->initialized) {
 		return;
 	}
-	wlr_xdg_toplevel_decoration_v1_set_mode(deco, server_side
-		? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-		: WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+	wlr_xdg_toplevel_decoration_v1_set_mode(deco,
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	decoration->mode_sent = true;
-	decoration->server_side = server_side;
 }
 
 static void decoration_request_mode(struct wl_listener *listener, void *data) {
