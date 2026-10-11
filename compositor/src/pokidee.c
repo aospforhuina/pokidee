@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <getopt.h>
+#include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
@@ -46,6 +48,7 @@ struct pokidee_server {
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
+	struct wl_listener new_decoration;
 	struct wl_list toplevels;
 
 	struct wlr_layer_shell_v1 *layer_shell;
@@ -71,6 +74,9 @@ struct pokidee_server {
 	double grab_x, grab_y;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
+	/* Set while a button press landed on a titlebar, so the matching release
+	 * is swallowed too — the client must never see half of a click. */
+	bool titlebar_grab;
 
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs;
@@ -102,7 +108,17 @@ struct pokidee_toplevel {
 	struct wl_list link;
 	struct pokidee_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
+	/* `scene_tree` is the whole window: the titlebar and the client surface
+	 * side by side. Moving, raising and hiding all act on it. */
 	struct wlr_scene_tree *scene_tree;
+	/* The client surface alone, offset down by `titlebar_height` inside the
+	 * window. Popups are parented here. */
+	struct wlr_scene_tree *surface_tree;
+	/* Titlebar nodes; created for every window but only enabled for windows
+	 * we decorate. `titlebar_height` is what the rest of the code reads. */
+	struct wlr_scene_tree *titlebar;
+	struct wlr_scene_rect *titlebar_bar;
+	int titlebar_height; /* 0 when the client draws its own decorations */
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
@@ -123,6 +139,33 @@ struct pokidee_popup {
 	struct wl_listener destroy;
 };
 
+/* Server-side decoration metrics, in logical pixels. The bar height matches the
+ * shell's top bar (shell/TopBar.qml) so the two line up visually. */
+#define TITLEBAR_H 28
+#define TITLEBAR_BTN 12
+#define TITLEBAR_BTN_GAP 8
+#define TITLEBAR_BTN_MARGIN 10
+
+/* One xdg-decoration object, i.e. one client's answer to "who draws the title
+ * bar?". We keep our own struct only to own the listeners. */
+struct pokidee_decoration {
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wl_listener request_mode;
+	struct wl_listener destroy;
+};
+
+static const float titlebar_color[4] = {0.11f, 0.11f, 0.13f, 1.0f};
+/* Traffic lights, left to right: close, minimize, maximize. */
+static const float titlebar_button_colors[3][4] = {
+	{1.00f, 0.37f, 0.34f, 1.0f},
+	{1.00f, 0.74f, 0.18f, 1.0f},
+	{0.16f, 0.78f, 0.25f, 1.0f},
+};
+
+static int titlebar_button_x(int index) {
+	return TITLEBAR_BTN_MARGIN + index * (TITLEBAR_BTN + TITLEBAR_BTN_GAP);
+}
+
 struct pokidee_keyboard {
 	struct wl_list link;
 	struct pokidee_server *server;
@@ -137,6 +180,8 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 		bool maximized);
 static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 		bool minimized);
+static void begin_interactive(struct pokidee_toplevel *toplevel,
+		enum pokidee_cursor_mode mode, uint32_t edges);
 
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
@@ -474,6 +519,37 @@ static struct pokidee_toplevel *desktop_toplevel_at(
 	return tree == NULL ? NULL : tree->node.data;
 }
 
+/* The window whose titlebar is under the given layout coords, if any.
+ * `toplevels` runs front-to-back, so the first hit is the topmost one. */
+static struct pokidee_toplevel *titlebar_at(struct pokidee_server *server,
+		double lx, double ly) {
+	struct pokidee_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->titlebar_height == 0 || toplevel->minimized) {
+			continue;
+		}
+		const struct wlr_scene_node *node = &toplevel->scene_tree->node;
+		double right = node->x + toplevel->xdg_toplevel->base->geometry.width;
+		if (lx >= node->x && lx < right &&
+				ly >= node->y && ly < node->y + TITLEBAR_H) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+/* Which traffic light the x coordinate falls on: 0 close, 1 minimize,
+ * 2 maximize, -1 the bar itself (which means "drag me"). */
+static int titlebar_button_at(struct pokidee_toplevel *toplevel, double lx) {
+	int x = (int)lx - (int)toplevel->scene_tree->node.x;
+	for (int i = 0; i < 3; i++) {
+		if (x >= titlebar_button_x(i) && x < titlebar_button_x(i) + TITLEBAR_BTN) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 static void reset_cursor_mode(struct pokidee_server *server) {
 	/* Reset the cursor mode to passthrough. */
 	server->cursor_mode = POKIDEE_CURSOR_PASSTHROUGH;
@@ -532,7 +608,8 @@ static void process_cursor_resize(struct pokidee_server *server) {
 
 	struct wlr_box *geo_box = &toplevel->xdg_toplevel->base->geometry;
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
-		new_left - geo_box->x, new_top - geo_box->y);
+		new_left - geo_box->x,
+		new_top - geo_box->y - toplevel->titlebar_height);
 
 	int new_width = new_right - new_left;
 	int new_height = new_bottom - new_top;
@@ -614,12 +691,57 @@ static void server_cursor_motion_absolute(
 	process_cursor_motion(server, event->time_msec);
 }
 
+/* Handle a press that landed on a window's titlebar. Returns true if the event
+ * was ours to take — the client must not see it at all. */
+static bool titlebar_handle_press(struct pokidee_server *server, uint32_t button) {
+	if (button != BTN_LEFT) {
+		return false;
+	}
+	struct pokidee_toplevel *toplevel =
+		titlebar_at(server, server->cursor->x, server->cursor->y);
+	if (toplevel == NULL) {
+		return false;
+	}
+	switch (titlebar_button_at(toplevel, server->cursor->x)) {
+	case 0:
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+		break;
+	case 1:
+		toplevel_set_minimized(toplevel, true);
+		break;
+	case 2:
+		toplevel_set_maximized(toplevel, !toplevel->maximized);
+		break;
+	default:
+		/* The bar itself: drag the window around. */
+		begin_interactive(toplevel, POKIDEE_CURSOR_MOVE, 0);
+		break;
+	}
+	focus_toplevel(toplevel);
+	return true;
+}
+
 static void server_cursor_button(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits a button
 	 * event. */
 	struct pokidee_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
+
+	/* Titlebar clicks are the compositor's business, so they are decided
+	 * before anything reaches the client — and the release that follows is
+	 * swallowed too, so the client never sees half of a click. */
+	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		if (titlebar_handle_press(server, event->button)) {
+			server->titlebar_grab = true;
+			return;
+		}
+	} else if (server->titlebar_grab) {
+		server->titlebar_grab = false;
+		reset_cursor_mode(server);
+		return;
+	}
+
 	/* Notify the client with pointer focus that a button press has occurred */
 	wlr_seat_pointer_notify_button(server->seat,
 			event->time_msec, event->button, event->state);
@@ -803,6 +925,11 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 		 * dimensions itself. */
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
 	}
+
+	/* Keep the bar as wide as the window. The client is free to resize itself
+	 * whenever it likes, so this cannot be done once at creation. */
+	wlr_scene_rect_set_size(toplevel->titlebar_bar,
+		toplevel->xdg_toplevel->base->geometry.width, TITLEBAR_H);
 }
 
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -818,6 +945,10 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->request_maximize.link);
 	wl_list_remove(&toplevel->request_minimize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
+
+	/* The window tree is ours (wlroots only owns the surface tree inside it),
+	 * so nobody else will clean it up. */
+	wlr_scene_node_destroy(&toplevel->scene_tree->node);
 
 	free(toplevel);
 }
@@ -838,16 +969,20 @@ static void begin_interactive(struct pokidee_toplevel *toplevel,
 	} else {
 		struct wlr_box *geo_box = &toplevel->xdg_toplevel->base->geometry;
 
+		/* The client's geometry is the surface, which sits below the
+		 * titlebar inside the window — the box we resize is the window. */
 		double border_x = (toplevel->scene_tree->node.x + geo_box->x) +
 			((edges & WLR_EDGE_RIGHT) ? geo_box->width : 0);
-		double border_y = (toplevel->scene_tree->node.y + geo_box->y) +
+		double border_y = (toplevel->scene_tree->node.y + geo_box->y +
+			toplevel->titlebar_height) +
 			((edges & WLR_EDGE_BOTTOM) ? geo_box->height : 0);
 		server->grab_x = server->cursor->x - border_x;
 		server->grab_y = server->cursor->y - border_y;
 
 		server->grab_geobox = *geo_box;
 		server->grab_geobox.x += toplevel->scene_tree->node.x;
-		server->grab_geobox.y += toplevel->scene_tree->node.y;
+		server->grab_geobox.y += toplevel->scene_tree->node.y +
+			toplevel->titlebar_height;
 
 		server->resize_edges = edges;
 	}
@@ -993,8 +1128,10 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 		if (output != NULL) {
 			struct wlr_box usable = output_usable_area(server, output);
 			wlr_scene_node_set_position(node, usable.x, usable.y);
-			wlr_xdg_toplevel_set_size(xdg_toplevel,
-				usable.width, usable.height);
+			/* The titlebar is part of the window, so the client only
+			 * gets what is left below it. */
+			wlr_xdg_toplevel_set_size(xdg_toplevel, usable.width,
+				usable.height - toplevel->titlebar_height);
 		}
 	} else {
 		wlr_scene_node_set_position(node, toplevel->saved.x, toplevel->saved.y);
@@ -1045,6 +1182,92 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 	wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
 }
 
+/* Our pokidee_toplevel for an xdg_toplevel, or NULL before its scene node
+ * exists. Reached through the surface tree, whose parent is the window. */
+static struct pokidee_toplevel *toplevel_from_xdg(
+		struct wlr_xdg_toplevel *xdg_toplevel) {
+	struct wlr_scene_tree *surface_tree = xdg_toplevel->base->data;
+	if (surface_tree == NULL || surface_tree->node.parent == NULL) {
+		return NULL;
+	}
+	return surface_tree->node.parent->node.data;
+}
+
+/* Build the titlebar nodes. They start disabled — a window only gets a bar once
+ * its xdg-decoration object asks for one. */
+static void toplevel_titlebar_create(struct pokidee_toplevel *toplevel) {
+	toplevel->titlebar = wlr_scene_tree_create(toplevel->scene_tree);
+	toplevel->titlebar_bar = wlr_scene_rect_create(toplevel->titlebar,
+		0, TITLEBAR_H, titlebar_color);
+	for (int i = 0; i < 3; i++) {
+		struct wlr_scene_rect *button = wlr_scene_rect_create(toplevel->titlebar,
+			TITLEBAR_BTN, TITLEBAR_BTN, titlebar_button_colors[i]);
+		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
+			(TITLEBAR_H - TITLEBAR_BTN) / 2);
+	}
+	wlr_scene_node_set_enabled(&toplevel->titlebar->node, false);
+}
+
+/* Show or hide the titlebar. The client is never resized for this: the bar sits
+ * above the surface inside the window, so a decorated window is simply
+ * TITLEBAR_H taller than its contents. */
+static void toplevel_set_titlebar(struct pokidee_toplevel *toplevel, bool shown) {
+	if ((toplevel->titlebar_height != 0) == shown) {
+		return;
+	}
+	toplevel->titlebar_height = shown ? TITLEBAR_H : 0;
+	wlr_scene_node_set_enabled(&toplevel->titlebar->node, shown);
+	wlr_scene_node_set_position(&toplevel->surface_tree->node, 0,
+		toplevel->titlebar_height);
+}
+
+static void decoration_apply_mode(struct pokidee_decoration *decoration) {
+	struct wlr_xdg_toplevel_decoration_v1 *deco = decoration->decoration;
+	/* A client that insists on its own decorations keeps them. Drawing a bar
+	 * on top of one would leave two, which is worse than none. */
+	bool server_side = deco->requested_mode !=
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+	wlr_xdg_toplevel_decoration_v1_set_mode(deco, server_side
+		? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+		: WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+
+	struct pokidee_toplevel *toplevel = toplevel_from_xdg(deco->toplevel);
+	if (toplevel != NULL) {
+		toplevel_set_titlebar(toplevel, server_side);
+	}
+}
+
+static void decoration_request_mode(struct wl_listener *listener, void *data) {
+	struct pokidee_decoration *decoration =
+		wl_container_of(listener, decoration, request_mode);
+	decoration_apply_mode(decoration);
+}
+
+static void decoration_destroy(struct wl_listener *listener, void *data) {
+	struct pokidee_decoration *decoration =
+		wl_container_of(listener, decoration, destroy);
+	wl_list_remove(&decoration->request_mode.link);
+	wl_list_remove(&decoration->destroy.link);
+	free(decoration);
+}
+
+static void server_new_xdg_decoration(struct wl_listener *listener, void *data) {
+	/* A client asking who draws its title bar. The initial answer arrives right
+	 * after this signal, so `request_mode` does the real work; we only set up
+	 * the bookkeeping here. */
+	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
+	struct pokidee_decoration *decoration = calloc(1, sizeof(*decoration));
+	decoration->decoration = deco;
+	deco->data = decoration;
+
+	decoration->request_mode.notify = decoration_request_mode;
+	wl_signal_add(&deco->events.request_mode, &decoration->request_mode);
+	decoration->destroy.notify = decoration_destroy;
+	wl_signal_add(&deco->events.destroy, &decoration->destroy);
+
+	decoration_apply_mode(decoration);
+}
+
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
 	struct pokidee_server *server = wl_container_of(listener, server, new_xdg_toplevel);
@@ -1054,10 +1277,16 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	struct pokidee_toplevel *toplevel = calloc(1, sizeof(*toplevel));
 	toplevel->server = server;
 	toplevel->xdg_toplevel = xdg_toplevel;
-	toplevel->scene_tree =
-		wlr_scene_xdg_surface_create(toplevel->server->toplevel_tree, xdg_toplevel->base);
+	/* The window is a wrapper tree holding a titlebar and the client surface,
+	 * so decorations belong to the same node everything else moves around.
+	 * Popups hang off the surface tree, which is where their coordinates are
+	 * relative to. */
+	toplevel->scene_tree = wlr_scene_tree_create(server->toplevel_tree);
 	toplevel->scene_tree->node.data = toplevel;
-	xdg_toplevel->base->data = toplevel->scene_tree;
+	toplevel->surface_tree = wlr_scene_xdg_surface_create(
+		toplevel->scene_tree, xdg_toplevel->base);
+	xdg_toplevel->base->data = toplevel->surface_tree;
+	toplevel_titlebar_create(toplevel);
 
 	/* Place it inside the area the shell's bar leaves free. */
 	if (!wl_list_empty(&server->outputs)) {
@@ -1335,6 +1564,13 @@ int main(int argc, char *argv[]) {
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
 	server.new_xdg_popup.notify = server_new_xdg_popup;
 	wl_signal_add(&server.xdg_shell->events.new_popup, &server.new_xdg_popup);
+	/* Advertising xdg-decoration is what stops clients from drawing their own
+	 * title bars: without it they all fall back to client-side decorations. */
+	struct wlr_xdg_decoration_manager_v1 *decoration_manager =
+		wlr_xdg_decoration_manager_v1_create(server.wl_display);
+	server.new_decoration.notify = server_new_xdg_decoration;
+	wl_signal_add(&decoration_manager->events.new_toplevel_decoration,
+		&server.new_decoration);
 
 	/* Layer shell: the protocol desktop UI (top bar, dock, background) uses to
 	 * attach to the compositor. */
