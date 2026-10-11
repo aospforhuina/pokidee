@@ -519,25 +519,6 @@ static struct pokidee_toplevel *desktop_toplevel_at(
 	return tree == NULL ? NULL : tree->node.data;
 }
 
-/* The window whose titlebar is under the given layout coords, if any.
- * `toplevels` runs front-to-back, so the first hit is the topmost one. */
-static struct pokidee_toplevel *titlebar_at(struct pokidee_server *server,
-		double lx, double ly) {
-	struct pokidee_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->titlebar_height == 0 || toplevel->minimized) {
-			continue;
-		}
-		const struct wlr_scene_node *node = &toplevel->scene_tree->node;
-		double right = node->x + toplevel->xdg_toplevel->base->geometry.width;
-		if (lx >= node->x && lx < right &&
-				ly >= node->y && ly < node->y + TITLEBAR_H) {
-			return toplevel;
-		}
-	}
-	return NULL;
-}
-
 /* Which traffic light the x coordinate falls on: 0 close, 1 minimize,
  * 2 maximize, -1 the bar itself (which means "drag me"). */
 static int titlebar_button_at(struct pokidee_toplevel *toplevel, double lx) {
@@ -548,6 +529,81 @@ static int titlebar_button_at(struct pokidee_toplevel *toplevel, double lx) {
 		}
 	}
 	return -1;
+}
+
+/* How far inside the window an edge grabs, in logical pixels. */
+#define RESIZE_GRIP 6
+
+/* The whole window — titlebar included — in layout coords. This is what the
+ * user sees and drags, not what the client thinks it owns. */
+static struct wlr_box toplevel_window_box(struct pokidee_toplevel *toplevel) {
+	const struct wlr_scene_node *node = &toplevel->scene_tree->node;
+	const struct wlr_box *geo = &toplevel->xdg_toplevel->base->geometry;
+	return (struct wlr_box){
+		.x = node->x,
+		.y = node->y,
+		.width = geo->width,
+		.height = geo->height + toplevel->titlebar_height,
+	};
+}
+
+/* The topmost window whose box contains the point, or NULL. */
+static struct pokidee_toplevel *toplevel_at_window(struct pokidee_server *server,
+		double lx, double ly) {
+	struct pokidee_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->minimized) {
+			continue;
+		}
+		struct wlr_box box = toplevel_window_box(toplevel);
+		if (wlr_box_contains_point(&box, lx, ly)) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+/* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
+static uint32_t toplevel_resize_edges(struct pokidee_toplevel *toplevel,
+		double lx, double ly) {
+	struct wlr_box box = toplevel_window_box(toplevel);
+	uint32_t edges = WLR_EDGE_NONE;
+	if (lx < box.x + RESIZE_GRIP) {
+		edges |= WLR_EDGE_LEFT;
+	}
+	if (lx >= box.x + box.width - RESIZE_GRIP) {
+		edges |= WLR_EDGE_RIGHT;
+	}
+	if (ly < box.y + RESIZE_GRIP) {
+		edges |= WLR_EDGE_TOP;
+	}
+	if (ly >= box.y + box.height - RESIZE_GRIP) {
+		edges |= WLR_EDGE_BOTTOM;
+	}
+	return edges;
+}
+
+static const char *resize_cursor_name(uint32_t edges) {
+	switch (edges) {
+	case WLR_EDGE_TOP | WLR_EDGE_LEFT:
+		return "top_left_corner";
+	case WLR_EDGE_TOP | WLR_EDGE_RIGHT:
+		return "top_right_corner";
+	case WLR_EDGE_BOTTOM | WLR_EDGE_LEFT:
+		return "bottom_left_corner";
+	case WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT:
+		return "bottom_right_corner";
+	case WLR_EDGE_TOP:
+		return "top_side";
+	case WLR_EDGE_BOTTOM:
+		return "bottom_side";
+	case WLR_EDGE_LEFT:
+		return "left_side";
+	case WLR_EDGE_RIGHT:
+		return "right_side";
+	default:
+		return "default";
+	}
 }
 
 static void reset_cursor_mode(struct pokidee_server *server) {
@@ -657,6 +713,22 @@ static void process_cursor_motion(struct pokidee_server *server, uint32_t time) 
 		 * the last client to have the cursor over it. */
 		wlr_seat_pointer_clear_focus(seat);
 	}
+
+	/* The edge grips and the titlebar are ours, so advertise them with a
+	 * cursor. Done after the client has had its say, so ours wins — and only
+	 * over regions the client does not own, so its own cursor survives. */
+	struct pokidee_toplevel *window = toplevel_at_window(server,
+			server->cursor->x, server->cursor->y);
+	if (window != NULL && window->titlebar_height != 0) {
+		uint32_t edges = toplevel_resize_edges(window,
+			server->cursor->x, server->cursor->y);
+		bool on_titlebar = server->cursor->y <
+			window->scene_tree->node.y + TITLEBAR_H;
+		if (edges != WLR_EDGE_NONE || on_titlebar) {
+			wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+				resize_cursor_name(edges));
+		}
+	}
 }
 
 static void server_cursor_motion(struct wl_listener *listener, void *data) {
@@ -691,18 +763,33 @@ static void server_cursor_motion_absolute(
 	process_cursor_motion(server, event->time_msec);
 }
 
-/* Handle a press that landed on a window's titlebar. Returns true if the event
- * was ours to take — the client must not see it at all. */
-static bool titlebar_handle_press(struct pokidee_server *server, uint32_t button) {
+/* Handle a press that landed on a decorated window's titlebar or edge. Returns
+ * true if the event was ours to take — the client must not see it at all. */
+static bool window_handle_press(struct pokidee_server *server, uint32_t button) {
 	if (button != BTN_LEFT) {
 		return false;
 	}
-	struct pokidee_toplevel *toplevel =
-		titlebar_at(server, server->cursor->x, server->cursor->y);
-	if (toplevel == NULL) {
+	double lx = server->cursor->x, ly = server->cursor->y;
+	struct pokidee_toplevel *toplevel = toplevel_at_window(server, lx, ly);
+	if (toplevel == NULL || toplevel->titlebar_height == 0) {
+		/* Undecorated windows keep their client-side borders, and with them
+		 * the client's own resize handles. */
 		return false;
 	}
-	switch (titlebar_button_at(toplevel, server->cursor->x)) {
+
+	/* Edges are checked first so the top edge still resizes rather than
+	 * starting a move — the titlebar sits right on top of it. */
+	uint32_t edges = toplevel_resize_edges(toplevel, lx, ly);
+	if (edges != WLR_EDGE_NONE) {
+		begin_interactive(toplevel, POKIDEE_CURSOR_RESIZE, edges);
+		focus_toplevel(toplevel);
+		return true;
+	}
+	if (ly >= toplevel->scene_tree->node.y + TITLEBAR_H) {
+		return false; /* the body of the window belongs to the client */
+	}
+
+	switch (titlebar_button_at(toplevel, lx)) {
 	case 0:
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 		break;
@@ -732,7 +819,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 	 * before anything reaches the client — and the release that follows is
 	 * swallowed too, so the client never sees half of a click. */
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-		if (titlebar_handle_press(server, event->button)) {
+		if (window_handle_press(server, event->button)) {
 			server->titlebar_grab = true;
 			return;
 		}
