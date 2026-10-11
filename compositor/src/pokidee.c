@@ -144,7 +144,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 		return;
 	}
 	/* Focusing a minimized window is how it comes back: there is no taskbar
-	 * to click, so Alt+F1 cycling through `toplevels` is the restore gesture. */
+	 * to click, so Alt+F2 cycling through `toplevels` is the restore gesture. */
 	if (toplevel->minimized) {
 		toplevel_set_minimized(toplevel, false);
 	}
@@ -250,10 +250,11 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 	case XKB_KEY_Escape:
 		wl_display_terminate(server->wl_display);
 		break;
-	case XKB_KEY_F1:
+	case XKB_KEY_F2:
 		/* Cycle to the next toplevel. Focus restores a minimized window, so
 		 * with a single hidden window this is the only way back — hence no
-		 * plain `length < 2` bail-out. */
+		 * plain `length < 2` bail-out. (Not F1: the test VM is driven through
+		 * the Proxmox console, whose host eats Alt+F1 before the VM sees it.) */
 		if (wl_list_empty(&server->toplevels)) {
 			break;
 		}
@@ -265,7 +266,7 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 		focus_toplevel(next_toplevel);
 		break;
 	case XKB_KEY_F9:
-		/* Minimize the focused window (Alt+F1 brings it back) */
+		/* Minimize the focused window (Alt+F2 brings it back) */
 		struct pokidee_toplevel *target = focused_toplevel(server);
 		if (target != NULL) {
 			toplevel_set_minimized(target, true);
@@ -1009,7 +1010,7 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 /* Minimize or restore a window. wlroots 0.20 has no set_minimized(), so hiding
  * the scene node is the whole of it — the client keeps its mapped surface and
  * is never told. Minimized windows stay on `toplevels`, which is what makes
- * Alt+F1 a restore gesture. */
+ * Alt+F2 a restore gesture. */
 static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 		bool minimized) {
 	if (toplevel->minimized == minimized) {
