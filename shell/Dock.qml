@@ -32,6 +32,7 @@ Window {
         ListElement { name: "Terminal"; command: "foot" }
         ListElement { name: "Launcher"; command: "fuzzel" }
         ListElement { name: "Editor"; command: "foot -e nano" }
+        ListElement { name: "Firefox"; command: "firefox" }
     }
 
     width: apps.count * iconSize + (apps.count - 1) * gap + 2 * pad

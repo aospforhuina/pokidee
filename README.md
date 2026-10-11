@@ -3,7 +3,7 @@
 나만의 Wayland 데스크톱 환경 — **wlroots 기반 컴포지터 + Qt6/QML 셸(100% 커스텀 드로잉)**.
 
 > **현재 상태 (2026-10-11)**
-> M1(기본 컴포지터) · M2(layer-shell) 완료. M3(Dock) 완료, 상단바 작업 중.
+> M1(기본 컴포지터) · M2(layer-shell) · M3(Dock·상단바) 완료. M4 진행 중.
 > 아래는 최초 계획서 원문이며, 실제 진행 상황은 이 문서 하단 로드맵과 다를 수 있다.
 
 ---
@@ -137,6 +137,8 @@ pokidee/
 - **M2**: layer-shell(`wlr_layer_shell_v1`) 등록 ✅
 - **M3**: Qt6/QML 셸(상단바·Dock), 100% 커스텀 컴포넌트
   - Dock ✅ (호버·클릭 실행)
-  - 상단바 ⬜
+  - 상단바 ✅ (메뉴·시계, exclusive_zone으로 창이 안 가림)
 - **M4**: XWayland, HiDPI/fractional scaling, 멀티모니터, 창 장식, 애니메이션
+  - 최소화/최대화 ⬜ / 창 장식 ⬜ / 애니메이션 ⬜ / 멀티모니터 ⬜ / HiDPI·fractional ⬜
+  - XWayland ⬜ (Firefox가 Wayland 네이티브라 보류)
 - **M5**: macOS풍 디자인 적용
