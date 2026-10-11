@@ -105,6 +105,7 @@ struct pokidee_toplevel {
 	struct wlr_scene_tree *scene_tree;
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
+	bool minimized;
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -112,6 +113,7 @@ struct pokidee_toplevel {
 	struct wl_listener request_move;
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
+	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
 };
 
@@ -131,10 +133,20 @@ struct pokidee_keyboard {
 	struct wl_listener destroy;
 };
 
+static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
+		bool maximized);
+static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
+		bool minimized);
+
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL) {
 		return;
+	}
+	/* Focusing a minimized window is how it comes back: there is no taskbar
+	 * to click, so Alt+F1 cycling through `toplevels` is the restore gesture. */
+	if (toplevel->minimized) {
+		toplevel_set_minimized(toplevel, false);
 	}
 	struct pokidee_server *server = toplevel->server;
 	struct wlr_seat *seat = server->seat;
@@ -226,9 +238,6 @@ static struct pokidee_toplevel *focused_toplevel(struct pokidee_server *server) 
 	return NULL;
 }
 
-static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
-		bool maximized);
-
 static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 	/*
 	 * Here we handle compositor keybindings. This is when the compositor is
@@ -242,13 +251,25 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 		wl_display_terminate(server->wl_display);
 		break;
 	case XKB_KEY_F1:
-		/* Cycle to the next toplevel */
-		if (wl_list_length(&server->toplevels) < 2) {
+		/* Cycle to the next toplevel. Focus restores a minimized window, so
+		 * with a single hidden window this is the only way back — hence no
+		 * plain `length < 2` bail-out. */
+		if (wl_list_empty(&server->toplevels)) {
 			break;
 		}
 		struct pokidee_toplevel *next_toplevel =
 			wl_container_of(server->toplevels.prev, next_toplevel, link);
+		if (next_toplevel == focused_toplevel(server) && !next_toplevel->minimized) {
+			break;
+		}
 		focus_toplevel(next_toplevel);
+		break;
+	case XKB_KEY_F9:
+		/* Minimize the focused window (Alt+F1 brings it back) */
+		struct pokidee_toplevel *target = focused_toplevel(server);
+		if (target != NULL) {
+			toplevel_set_minimized(target, true);
+		}
 		break;
 	case XKB_KEY_F10:
 		/* Toggle maximize on the focused window */
@@ -794,6 +815,7 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->request_move.link);
 	wl_list_remove(&toplevel->request_resize.link);
 	wl_list_remove(&toplevel->request_maximize.link);
+	wl_list_remove(&toplevel->request_minimize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
 
 	free(toplevel);
@@ -872,6 +894,18 @@ static void xdg_toplevel_request_maximize(
 		return;
 	}
 	toplevel_set_maximized(toplevel, xdg_toplevel->requested.maximized);
+}
+
+static void xdg_toplevel_request_minimize(
+		struct wl_listener *listener, void *data) {
+	/* Raised when a client asks to be minimized. Unlike maximize there is no
+	 * requested state to read back — xdg-shell makes minimization one-way. */
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, request_minimize);
+	if (!toplevel->xdg_toplevel->base->initialized) {
+		return;
+	}
+	toplevel_set_minimized(toplevel, true);
 }
 
 static void xdg_toplevel_request_fullscreen(
@@ -972,6 +1006,44 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 	wlr_xdg_toplevel_set_maximized(xdg_toplevel, maximized);
 }
 
+/* Minimize or restore a window. wlroots 0.20 has no set_minimized(), so hiding
+ * the scene node is the whole of it — the client keeps its mapped surface and
+ * is never told. Minimized windows stay on `toplevels`, which is what makes
+ * Alt+F1 a restore gesture. */
+static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
+		bool minimized) {
+	if (toplevel->minimized == minimized) {
+		return;
+	}
+	toplevel->minimized = minimized;
+	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
+
+	/* A hidden window cannot hold the keyboard; hand it to something still
+	 * visible, or drop it entirely if nothing is left. */
+	struct pokidee_server *server = toplevel->server;
+	struct wlr_seat *seat = server->seat;
+	if (minimized && seat->keyboard_state.focused_surface ==
+			toplevel->xdg_toplevel->base->surface) {
+		struct pokidee_toplevel *next = NULL;
+		struct pokidee_toplevel *tl;
+		wl_list_for_each(tl, &server->toplevels, link) {
+			if (!tl->minimized && tl != toplevel) {
+				next = tl;
+			}
+		}
+		/* Clear first: focus_toplevel() would no-op on the surface that is
+		 * still the focused one, and we are about to hide it. */
+		wlr_seat_keyboard_notify_clear_focus(seat);
+		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, false);
+		if (next != NULL) {
+			focus_toplevel(next);
+		}
+	}
+
+	/* The protocol requires an answer to every state request. */
+	wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+}
+
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
 	struct pokidee_server *server = wl_container_of(listener, server, new_xdg_toplevel);
@@ -1013,6 +1085,8 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.request_resize, &toplevel->request_resize);
 	toplevel->request_maximize.notify = xdg_toplevel_request_maximize;
 	wl_signal_add(&xdg_toplevel->events.request_maximize, &toplevel->request_maximize);
+	toplevel->request_minimize.notify = xdg_toplevel_request_minimize;
+	wl_signal_add(&xdg_toplevel->events.request_minimize, &toplevel->request_minimize);
 	toplevel->request_fullscreen.notify = xdg_toplevel_request_fullscreen;
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen, &toplevel->request_fullscreen);
 }
