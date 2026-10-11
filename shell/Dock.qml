@@ -31,7 +31,7 @@ Window {
         id: apps
         ListElement { name: "Terminal"; command: "foot" }
         ListElement { name: "Launcher"; command: "fuzzel" }
-        ListElement { name: "Editor"; command: "foot -e vim" }
+        ListElement { name: "Editor"; command: "foot -e nano" }
     }
 
     width: apps.count * iconSize + (apps.count - 1) * gap + 2 * pad

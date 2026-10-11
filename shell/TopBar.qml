@@ -54,8 +54,9 @@ Window {
                 font.bold: true
             }
 
+            // 메뉴는 영어로 둔다. 테스트 VM엔 한글 폰트가 없어서 한글은 두부로 나온다.
             Repeater {
-                model: ["파일", "편집", "보기", "창"]
+                model: ["File", "Edit", "View", "Window"]
 
                 delegate: Text {
                     required property string modelData
@@ -90,7 +91,7 @@ Window {
                 font.pixelSize: 13
 
                 function refresh() {
-                    clock.text = Qt.formatDateTime(new Date(), "M월 d일 HH:mm");
+                    clock.text = Qt.formatDateTime(new Date(), "MMM d HH:mm");
                 }
 
                 Component.onCompleted: refresh()
