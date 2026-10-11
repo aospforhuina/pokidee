@@ -103,6 +103,8 @@ struct pokidee_toplevel {
 	struct pokidee_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_scene_tree *scene_tree;
+	bool maximized;
+	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -212,6 +214,21 @@ static void keyboard_handle_modifiers(
 		&keyboard->wlr_keyboard->modifiers);
 }
 
+/* The toplevel the keyboard is currently focused on, if any. */
+static struct pokidee_toplevel *focused_toplevel(struct pokidee_server *server) {
+	struct wlr_surface *surface = server->seat->keyboard_state.focused_surface;
+	struct pokidee_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->xdg_toplevel->base->surface == surface) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
+		bool maximized);
+
 static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 	/*
 	 * Here we handle compositor keybindings. This is when the compositor is
@@ -232,6 +249,13 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 		struct pokidee_toplevel *next_toplevel =
 			wl_container_of(server->toplevels.prev, next_toplevel, link);
 		focus_toplevel(next_toplevel);
+		break;
+	case XKB_KEY_F10:
+		/* Toggle maximize on the focused window */
+		struct pokidee_toplevel *focused = focused_toplevel(server);
+		if (focused != NULL) {
+			toplevel_set_maximized(focused, !focused->maximized);
+		}
 		break;
 	default:
 		return false;
@@ -833,16 +857,21 @@ static void xdg_toplevel_request_maximize(
 		struct wl_listener *listener, void *data) {
 	/* This event is raised when a client would like to maximize itself,
 	 * typically because the user clicked on the maximize button on client-side
-	 * decorations. pokidee doesn't support maximization, but to conform to
-	 * xdg-shell protocol we still must send a configure.
-	 * wlr_xdg_surface_schedule_configure() is used to send an empty reply.
-	 * However, if the request was sent before an initial commit, we don't do
+	 * decorations. If the request was sent before an initial commit, we don't do
 	 * anything and let the client finish the initial surface setup. */
 	struct pokidee_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_maximize);
-	if (toplevel->xdg_toplevel->base->initialized) {
-		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+	struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
+	if (!xdg_toplevel->base->initialized) {
+		return;
 	}
+	if (toplevel->maximized == xdg_toplevel->requested.maximized) {
+		/* The protocol requires an answer to every state request, even a
+		 * no-op one, so send an empty configure. */
+		wlr_xdg_surface_schedule_configure(xdg_toplevel->base);
+		return;
+	}
+	toplevel_set_maximized(toplevel, xdg_toplevel->requested.maximized);
 }
 
 static void xdg_toplevel_request_fullscreen(
@@ -888,6 +917,59 @@ static struct wlr_box output_usable_area(struct pokidee_server *server,
 		}
 	}
 	return box;
+}
+
+/* The output a window currently sits on, falling back to the first one. */
+static struct wlr_output *toplevel_output(struct pokidee_server *server,
+		struct pokidee_toplevel *toplevel) {
+	int x, y;
+	wlr_scene_node_coords(&toplevel->scene_tree->node, &x, &y);
+	struct wlr_output *output =
+		wlr_output_layout_output_at(server->output_layout, x, y);
+	if (output != NULL) {
+		return output;
+	}
+	if (wl_list_empty(&server->outputs)) {
+		return NULL;
+	}
+	struct pokidee_output *fallback =
+		wl_container_of(server->outputs.next, fallback, link);
+	return fallback->wlr_output;
+}
+
+/* Maximize or restore a window inside its output's usable area. wlroots does no
+ * window management of its own, so we keep the previous geometry here. */
+static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
+		bool maximized) {
+	if (toplevel->maximized == maximized) {
+		return;
+	}
+	struct pokidee_server *server = toplevel->server;
+	struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
+	struct wlr_scene_node *node = &toplevel->scene_tree->node;
+
+	if (maximized) {
+		toplevel->saved.x = node->x;
+		toplevel->saved.y = node->y;
+		toplevel->saved.width = xdg_toplevel->base->geometry.width;
+		toplevel->saved.height = xdg_toplevel->base->geometry.height;
+
+		struct wlr_output *output = toplevel_output(server, toplevel);
+		if (output != NULL) {
+			struct wlr_box usable = output_usable_area(server, output);
+			wlr_scene_node_set_position(node, usable.x, usable.y);
+			wlr_xdg_toplevel_set_size(xdg_toplevel,
+				usable.width, usable.height);
+		}
+	} else {
+		wlr_scene_node_set_position(node, toplevel->saved.x, toplevel->saved.y);
+		wlr_xdg_toplevel_set_size(xdg_toplevel,
+			toplevel->saved.width, toplevel->saved.height);
+	}
+
+	toplevel->maximized = maximized;
+	/* Tells the client, and schedules the configure the protocol requires. */
+	wlr_xdg_toplevel_set_maximized(xdg_toplevel, maximized);
 }
 
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
