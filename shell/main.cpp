@@ -47,6 +47,9 @@ public:
 // 목록에서 빠지고 타일이 사라진다 — 그게 이 UI의 전부다.
 class WindowList : public QAbstractListModel {
 	Q_OBJECT
+	// QML에서 타일 개수와 구분선을 켜고 끄는 데 쓴다. rowCount()는 함수라
+	// 프로퍼티로 바인딩할 수 없어서 따로 노출한다.
+	Q_PROPERTY(int count READ count NOTIFY countChanged)
 public:
 	enum Role {
 		AppIdRole = Qt::UserRole + 1,
@@ -60,8 +63,13 @@ public:
 	QVariant data(const QModelIndex &index, int role) const override;
 	QHash<int, QByteArray> roleNames() const override;
 
+	int count() const;
+
 	// Dock에서 타일을 클릭했을 때. 컴포지터가 되살리고 포커스를 준다.
 	Q_INVOKABLE void activate(int row);
+
+signals:
+	void countChanged();
 
 private:
 	struct Window {
@@ -187,6 +195,10 @@ int WindowList::rowCount(const QModelIndex &parent) const {
 	return parent.isValid() ? 0 : m_visible.size();
 }
 
+int WindowList::count() const {
+	return m_visible.size();
+}
+
 QVariant WindowList::data(const QModelIndex &index, int role) const {
 	const int row = visibleWindowAt(index.row());
 	if (row < 0) {
@@ -251,6 +263,7 @@ void WindowList::commit() {
 	beginResetModel();
 	m_visible = visible;
 	endResetModel();
+	emit countChanged();
 }
 
 void WindowList::registryGlobal(uint32_t name, const char *interface, uint32_t version) {

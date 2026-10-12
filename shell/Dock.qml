@@ -30,7 +30,7 @@ Window {
     readonly property int bottomInset: 8 // visual gap under the dock
     readonly property int separatorWidth: 1
 
-    readonly property int minimizedCount: windows.rowCount
+    readonly property int minimizedCount: windows.count
     readonly property int launcherWidth:
         apps.count * iconSize + Math.max(0, apps.count - 1) * gap
     // Separator + one gap on each side + the tiles themselves.
