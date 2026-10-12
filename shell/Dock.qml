@@ -17,7 +17,10 @@ Window {
     // Attach this window to the compositor as a bottom layer surface.
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
     LayerShell.Window.layer: LayerShell.Window.LayerTop
-    LayerShell.Window.exclusionZone: 0 // float over windows, reserve no space
+    // Reserve our height so maximized windows stop above us. Without this the
+    // compositor leaves the whole bottom edge usable and a maximized window
+    // runs underneath the dock. The top bar does the same on its side.
+    LayerShell.Window.exclusionZone: root.reservedHeight
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
 
     visible: true
@@ -29,6 +32,9 @@ Window {
     readonly property int pad: 10
     readonly property int bottomInset: 8 // visual gap under the dock
     readonly property int separatorWidth: 1
+    // Everything from the screen's bottom edge up to the bar's top edge,
+    // including the transparent inset below the bar.
+    readonly property int reservedHeight: iconSize + 2 * pad + bottomInset
 
     readonly property int minimizedCount: windows.count
     readonly property int launcherWidth:
@@ -49,7 +55,7 @@ Window {
     }
 
     width: 2 * pad + launcherWidth + minimizedWidth
-    height: iconSize + 2 * pad + bottomInset
+    height: reservedHeight
 
     Rectangle {
         anchors.fill: parent
