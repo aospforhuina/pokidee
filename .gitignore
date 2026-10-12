@@ -2,5 +2,8 @@ compositor/pokidee
 compositor/wlr-layer-shell-unstable-v1-protocol.h
 shell/pokidee-shell
 shell/main.moc
+# wayland-scanner가 shell/protocol의 XML에서 만든다
+shell/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
+shell/wlr-foreign-toplevel-management-unstable-v1-protocol.c
 *.o
 lastnight.txt

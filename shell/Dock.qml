@@ -3,8 +3,11 @@ pragma ComponentBehavior: Bound
 // Pokidee dock — a floating, fully custom-drawn dock.
 //
 // Everything here is drawn from primitives (Rectangle/Row/Text): no Qt Quick
-// Controls, so the look is entirely ours. Only launching apps is delegated to
-// the C++ side (`launcher.launch`).
+// Controls, so the look is entirely ours. C++ only supplies what QML cannot do:
+// launching apps (`launcher.launch`) and the window list (`windows`).
+//
+// Left of the separator are launchers, right of it are minimized windows — the
+// only way to bring a window back with the mouse, since there is no taskbar.
 import QtQuick
 import org.kde.layershell as LayerShell
 
@@ -25,6 +28,16 @@ Window {
     readonly property int gap: 10
     readonly property int pad: 10
     readonly property int bottomInset: 8 // visual gap under the dock
+    readonly property int separatorWidth: 1
+
+    readonly property int minimizedCount: windows.rowCount
+    readonly property int launcherWidth:
+        apps.count * iconSize + Math.max(0, apps.count - 1) * gap
+    // Separator + one gap on each side + the tiles themselves.
+    readonly property int minimizedWidth: minimizedCount > 0
+        ? gap + separatorWidth + gap
+          + minimizedCount * iconSize + (minimizedCount - 1) * gap
+        : 0
 
     // What each icon launches. Edit freely.
     ListModel {
@@ -35,7 +48,7 @@ Window {
         ListElement { name: "Firefox"; command: "firefox" }
     }
 
-    width: apps.count * iconSize + (apps.count - 1) * gap + 2 * pad
+    width: 2 * pad + launcherWidth + minimizedWidth
     height: iconSize + 2 * pad + bottomInset
 
     Rectangle {
@@ -85,6 +98,71 @@ Window {
                         text: icon.name.charAt(0)
                         color: "#f2f2f7"
                         font.pixelSize: 20
+                    }
+                }
+            }
+
+            // Minimized windows. Invisible (and so not laid out at all) when
+            // there are none, which is what keeps the plain dock unchanged.
+            Item {
+                id: minimizedGroup
+                visible: root.minimizedCount > 0
+                width: separator.width + root.gap + tiles.width
+                height: root.iconSize
+
+                Rectangle {
+                    id: separator
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: root.separatorWidth
+                    height: root.iconSize * 0.55
+                    color: "#33ffffff"
+                }
+
+                Row {
+                    id: tiles
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: separator.width + root.gap
+                    spacing: root.gap
+
+                    Repeater {
+                        model: windows
+
+                        delegate: Rectangle {
+                            id: tile
+                            required property int index
+                            required property string appId
+                            required property string title
+
+                            width: root.iconSize
+                            height: root.iconSize
+                            radius: 12
+                            color: tileTap.pressed ? "#4a4a4c"
+                                 : tileHover.hovered ? "#3a3a3c" : "#2c2c2e"
+                            scale: tileTap.pressed ? 0.92 : 1.0
+
+                            Behavior on color {
+                                ColorAnimation { duration: 120 }
+                            }
+                            Behavior on scale {
+                                NumberAnimation { duration: 90 }
+                            }
+
+                            HoverHandler { id: tileHover }
+
+                            TapHandler {
+                                id: tileTap
+                                // Restores and focuses; the compositor then
+                                // reports it unminimized and the tile goes away.
+                                onTapped: windows.activate(tile.index)
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: tile.appId.charAt(0)
+                                color: "#f2f2f7"
+                                font.pixelSize: 20
+                            }
+                        }
                     }
                 }
             }
