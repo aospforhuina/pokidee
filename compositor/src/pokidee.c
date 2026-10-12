@@ -821,7 +821,10 @@ static bool window_handle_press(struct pokidee_server *server, uint32_t button) 
 		break;
 	case 1:
 		toplevel_set_minimized(toplevel, true);
-		break;
+		/* Not to the focus_toplevel() below: focusing a minimized window is
+		 * exactly how one is restored, so falling through would undo the
+		 * click on the spot. */
+		return true;
 	case 2:
 		toplevel_set_maximized(toplevel, !toplevel->maximized);
 		break;
