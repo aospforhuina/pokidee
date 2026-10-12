@@ -13,6 +13,7 @@
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -51,6 +52,10 @@ struct pokidee_server {
 	struct wl_listener new_decoration;
 	struct wlr_xdg_decoration_manager_v1 *decoration_manager;
 	struct wl_list toplevels;
+
+	/* Publishes the window list to the shell (Dock), and is the only way a
+	 * minimized window can be brought back with the mouse. */
+	struct wlr_foreign_toplevel_manager_v1 *foreign_toplevels;
 
 	struct wlr_layer_shell_v1 *layer_shell;
 	struct wl_listener new_layer_surface;
@@ -123,6 +128,9 @@ struct pokidee_toplevel {
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
+	/* The shell's view of this window. wlroots only carries the state around;
+	 * every field it holds is put there by us. */
+	struct wlr_foreign_toplevel_handle_v1 *handle;
 	struct wl_listener map;
 	struct wl_listener unmap;
 	struct wl_listener commit;
@@ -132,6 +140,10 @@ struct pokidee_toplevel {
 	struct wl_listener request_maximize;
 	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
+	struct wl_listener foreign_activate;
+	struct wl_listener foreign_close;
+	struct wl_listener set_title;
+	struct wl_listener set_app_id;
 };
 
 struct pokidee_popup {
@@ -187,6 +199,8 @@ static void begin_interactive(struct pokidee_toplevel *toplevel,
 static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
 		struct wlr_xdg_toplevel *xdg_toplevel);
 static void decoration_apply_mode(struct pokidee_decoration *decoration);
+static struct pokidee_toplevel *toplevel_from_xdg(
+		struct wlr_xdg_toplevel *xdg_toplevel);
 
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
@@ -216,6 +230,10 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
 		if (prev_toplevel != NULL) {
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			if (prev != NULL && prev->handle != NULL) {
+				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
+			}
 		}
 	}
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
@@ -225,6 +243,9 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	wl_list_insert(&server->toplevels, &toplevel->link);
 	/* Activate the new surface */
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
+	if (toplevel->handle != NULL) {
+		wlr_foreign_toplevel_handle_v1_set_activated(toplevel->handle, true);
+	}
 	/*
 	 * Tell the seat to have the keyboard enter this surface. wlroots will keep
 	 * track of this and automatically send key events to the appropriate
@@ -1045,6 +1066,14 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&toplevel->request_maximize.link);
 	wl_list_remove(&toplevel->request_minimize.link);
 	wl_list_remove(&toplevel->request_fullscreen.link);
+	wl_list_remove(&toplevel->set_title.link);
+	wl_list_remove(&toplevel->set_app_id.link);
+	/* Before the handle goes: it asserts that nobody is still listening to its
+	 * request events, and our listener nodes would dangle in the freed struct
+	 * anyway. Destroying it is also what tells the shell the window closed. */
+	wl_list_remove(&toplevel->foreign_activate.link);
+	wl_list_remove(&toplevel->foreign_close.link);
+	wlr_foreign_toplevel_handle_v1_destroy(toplevel->handle);
 
 	/* The window tree is ours (wlroots only owns the surface tree inside it),
 	 * so nobody else will clean it up. */
@@ -1242,6 +1271,9 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 	toplevel->maximized = maximized;
 	/* Tells the client, and schedules the configure the protocol requires. */
 	wlr_xdg_toplevel_set_maximized(xdg_toplevel, maximized);
+	if (toplevel->handle != NULL) {
+		wlr_foreign_toplevel_handle_v1_set_maximized(toplevel->handle, maximized);
+	}
 }
 
 /* Minimize or restore a window. wlroots 0.20 has no set_minimized(), so hiding
@@ -1255,6 +1287,9 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 	}
 	toplevel->minimized = minimized;
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
+	if (toplevel->handle != NULL) {
+		wlr_foreign_toplevel_handle_v1_set_minimized(toplevel->handle, minimized);
+	}
 
 	/* A hidden window cannot hold the keyboard; hand it to something still
 	 * visible, or drop it entirely if nothing is left. */
@@ -1273,6 +1308,9 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 		 * still the focused one, and we are about to hide it. */
 		wlr_seat_keyboard_notify_clear_focus(seat);
 		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, false);
+		if (toplevel->handle != NULL) {
+			wlr_foreign_toplevel_handle_v1_set_activated(toplevel->handle, false);
+		}
 		if (next != NULL) {
 			focus_toplevel(next);
 		}
@@ -1280,6 +1318,40 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 
 	/* The protocol requires an answer to every state request. */
 	wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
+}
+
+/* A click on the window's tile in the Dock. Focus is all it takes: a minimized
+ * window comes back on the way in (see focus_toplevel), which is the point. */
+static void foreign_toplevel_request_activate(struct wl_listener *listener,
+		void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_activate);
+	focus_toplevel(toplevel);
+}
+
+static void foreign_toplevel_request_close(struct wl_listener *listener,
+		void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_close);
+	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+}
+
+static void foreign_toplevel_set_title(struct wl_listener *listener, void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, set_title);
+	if (toplevel->handle != NULL) {
+		wlr_foreign_toplevel_handle_v1_set_title(toplevel->handle,
+			toplevel->xdg_toplevel->title);
+	}
+}
+
+static void foreign_toplevel_set_app_id(struct wl_listener *listener, void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, set_app_id);
+	if (toplevel->handle != NULL) {
+		wlr_foreign_toplevel_handle_v1_set_app_id(toplevel->handle,
+			toplevel->xdg_toplevel->app_id);
+	}
 }
 
 /* Our pokidee_toplevel for an xdg_toplevel, or NULL before its scene node
@@ -1410,6 +1482,11 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	xdg_toplevel->base->data = toplevel->surface_tree;
 	toplevel_titlebar_create(toplevel);
 
+	/* Advertise the window to the shell. wlroots only carries the state; every
+	 * field the shell sees is put there by us. */
+	toplevel->handle =
+		wlr_foreign_toplevel_handle_v1_create(server->foreign_toplevels);
+
 	/* Place it inside the area the shell's bar leaves free. */
 	if (!wl_list_empty(&server->outputs)) {
 		struct pokidee_output *output =
@@ -1441,6 +1518,17 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg_toplevel->events.request_minimize, &toplevel->request_minimize);
 	toplevel->request_fullscreen.notify = xdg_toplevel_request_fullscreen;
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen, &toplevel->request_fullscreen);
+
+	/* What the shell asks of the window (Dock clicks), and what we tell it. */
+	toplevel->foreign_activate.notify = foreign_toplevel_request_activate;
+	wl_signal_add(&toplevel->handle->events.request_activate,
+		&toplevel->foreign_activate);
+	toplevel->foreign_close.notify = foreign_toplevel_request_close;
+	wl_signal_add(&toplevel->handle->events.request_close, &toplevel->foreign_close);
+	toplevel->set_title.notify = foreign_toplevel_set_title;
+	wl_signal_add(&xdg_toplevel->events.set_title, &toplevel->set_title);
+	toplevel->set_app_id.notify = foreign_toplevel_set_app_id;
+	wl_signal_add(&xdg_toplevel->events.set_app_id, &toplevel->set_app_id);
 }
 
 static void xdg_popup_commit(struct wl_listener *listener, void *data) {
@@ -1693,6 +1781,11 @@ int main(int argc, char *argv[]) {
 	server.new_decoration.notify = server_new_xdg_decoration;
 	wl_signal_add(&server.decoration_manager->events.new_toplevel_decoration,
 		&server.new_decoration);
+
+	/* The shell's window list. Standard protocol, so the Dock is just another
+	 * taskbar client and nothing here is Pokidee-specific. */
+	server.foreign_toplevels =
+		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 
 	/* Layer shell: the protocol desktop UI (top bar, dock, background) uses to
 	 * attach to the compositor. */
