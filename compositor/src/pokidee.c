@@ -945,6 +945,25 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	free(output);
 }
 
+/* The mode named by POKIDEE_OUTPUT_MODE ("1920x1080"), or NULL to leave the
+ * choice to the monitor. */
+static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
+	const char *wanted = getenv("POKIDEE_OUTPUT_MODE");
+	int width, height;
+	if (wanted == NULL || sscanf(wanted, "%dx%d", &width, &height) != 2) {
+		return NULL;
+	}
+	struct wlr_output_mode *mode;
+	wl_list_for_each(mode, &output->modes, link) {
+		if (mode->width == width && mode->height == height) {
+			return mode;
+		}
+	}
+	wlr_log(WLR_ERROR, "POKIDEE_OUTPUT_MODE=%s: no such mode on %s",
+		wanted, output->name);
+	return NULL;
+}
+
 static void server_new_output(struct wl_listener *listener, void *data) {
 	/* This event is raised by the backend when a new output (aka a display or
 	 * monitor) becomes available. */
@@ -964,9 +983,13 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	/* Some backends don't have modes. DRM+KMS does, and we need to set a mode
 	 * before we can use the output. The mode is a tuple of (width, height,
 	 * refresh rate), and each monitor supports only a specific set of modes. We
-	 * just pick the monitor's preferred mode, a more sophisticated compositor
-	 * would let the user configure it. */
-	struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+	 * pick the monitor's preferred mode unless POKIDEE_OUTPUT_MODE names another
+	 * one — the VM's virtual GPU calls a smaller mode preferred than the screen
+	 * really is, and there is no config file to say otherwise yet. */
+	struct wlr_output_mode *mode = output_mode_from_env(wlr_output);
+	if (mode == NULL) {
+		mode = wlr_output_preferred_mode(wlr_output);
+	}
 	if (mode != NULL) {
 		wlr_output_state_set_mode(&state, mode);
 	}
