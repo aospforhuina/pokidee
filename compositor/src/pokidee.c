@@ -1225,20 +1225,27 @@ static struct wlr_box output_usable_area(struct pokidee_server *server,
 			continue;
 		}
 		int zone = ls->current.exclusive_zone;
-		uint32_t anchor = ls->current.anchor;
-		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) {
+		/* One edge only, chosen by wlroots: a bar anchored to
+		 * top|left|right reserves its height and nothing on the sides.
+		 * Subtracting every anchored edge (what this used to do) left a
+		 * maximized window narrower than the screen. */
+		switch (wlr_layer_surface_v1_get_exclusive_edge(ls)) {
+		case WLR_EDGE_TOP:
 			box.y += zone;
 			box.height -= zone;
-		}
-		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) {
+			break;
+		case WLR_EDGE_BOTTOM:
 			box.height -= zone;
-		}
-		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) {
+			break;
+		case WLR_EDGE_LEFT:
 			box.x += zone;
 			box.width -= zone;
-		}
-		if (anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) {
+			break;
+		case WLR_EDGE_RIGHT:
 			box.width -= zone;
+			break;
+		case WLR_EDGE_NONE:
+			break;
 		}
 	}
 	return box;
@@ -1262,6 +1269,10 @@ static struct wlr_output *toplevel_output(struct pokidee_server *server,
 	return fallback->wlr_output;
 }
 
+/* Space left between a maximized window and the dock. Flush against it the two
+ * read as one surface. */
+#define MAXIMIZED_BOTTOM_GAP 8
+
 /* Maximize or restore a window inside its output's usable area. wlroots does no
  * window management of its own, so we keep the previous geometry here. */
 static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
@@ -1282,6 +1293,7 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 		struct wlr_output *output = toplevel_output(server, toplevel);
 		if (output != NULL) {
 			struct wlr_box usable = output_usable_area(server, output);
+			usable.height -= MAXIMIZED_BOTTOM_GAP;
 			wlr_scene_node_set_position(node, usable.x, usable.y);
 			/* The titlebar is part of the window, so the client only
 			 * gets what is left below it. */
