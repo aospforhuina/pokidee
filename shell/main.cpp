@@ -5,9 +5,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QAbstractListModel>
-#include <QByteArray>
-#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QProcess>
@@ -15,7 +12,6 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
-#include <QVariant>
 
 #include <wayland-client.h>
 
@@ -36,56 +32,42 @@ public:
 	}
 };
 
-// Dock에 뜰 창 목록.
+// Dock 아이콘 밑줄에 필요한 것만 내보낸다.
 //
 // 컴포지터가 광고하는 zwlr_foreign_toplevel_management_v1을 **자체 Wayland 연결**로
 // 직접 받는다 — Qt Wayland의 내부 API를 건드리지 않으면서 layer-shell 통합과도
 // 겹치지 않는 유일한 방법이다.
 //
-// 창은 전부 담지만 rowCount()는 **최소화된 창만** 센다. Dock이 그리는 것이 그것뿐이고,
-// 그래야 QML의 행 번호가 activate()가 받는 행 번호와 같아진다. 복원되면 그 창은
-// 목록에서 빠지고 타일이 사라진다 — 그게 이 UI의 전부다.
-class WindowList : public QAbstractListModel {
+// QML은 프로퍼티 읽기만 의존성으로 잡고 함수 호출은 잡지 못한다. 그래서
+// hasWindow(appId) 같은 함수 대신 **창이 있는 앱 id 목록**을 프로퍼티로 내보내고,
+// 각 아이콘이 거기서 자기 appId를 찾는다 (Dock.qml의 `running`).
+class WindowList : public QObject {
 	Q_OBJECT
-	// QML에서 타일 개수와 구분선을 켜고 끄는 데 쓴다. rowCount()는 함수라
-	// 프로퍼티로 바인딩할 수 없어서 따로 노출한다.
-	Q_PROPERTY(int count READ count NOTIFY countChanged)
+	// 창이 바뀔 때마다 새 목록이 온다. 내용이 같으면 오지 않는다.
+	Q_PROPERTY(QStringList runningApps READ runningApps NOTIFY runningAppsChanged)
 public:
-	enum Role {
-		AppIdRole = Qt::UserRole + 1,
-		TitleRole,
-	};
-
 	explicit WindowList(QObject *parent = nullptr);
 	~WindowList() override;
 
-	int rowCount(const QModelIndex &parent = QModelIndex()) const override;
-	QVariant data(const QModelIndex &index, int role) const override;
-	QHash<int, QByteArray> roleNames() const override;
+	QStringList runningApps() const;
 
-	int count() const;
-
-	// Dock에서 타일을 클릭했을 때. 컴포지터가 되살리고 포커스를 준다.
-	Q_INVOKABLE void activate(int row);
+	// Dock 아이콘 클릭. 그 앱의 창을 앞으로 보낸다 — 최소화돼 있었으면 컴포지터가
+	// 되살린다(request_activate → focus_toplevel). 그런 창이 없으면 false를
+	// 돌려준다. 호출한 쪽이 새로 띄우라는 뜻이다.
+	Q_INVOKABLE bool activateApp(const QString &appId);
 
 signals:
-	void countChanged();
+	void runningAppsChanged();
 
 private:
 	struct Window {
 		zwlr_foreign_toplevel_handle_v1 *handle;
 		QString appId;
-		QString title;
-		bool minimized;
 	};
 
-	// 프로토콜은 창마다 title·app_id·state를 따로 보내고 마지막에 done을 보낸다.
-	// 이벤트는 그대로 받아 적어두고, 실제로 화면을 바꾸는 건 done에서만 한다.
-	void commit();
-	// 지금 보여야 할 타일들. 개수나 내용이 그대로면 모델을 건드리지 않는다.
-	QStringList visibleSnapshot() const;
-	// row번째로 보이는(최소화된) 창의 인덱스. 없으면 -1.
-	int visibleWindowAt(int row) const;
+	// 프로토콜은 app_id를 보낸 뒤 done으로 "여기까지가 전부"라고 알린다. 그래서
+	// 목록을 다시 만드는 건 done에서만 하고, 그 전에 온 이벤트는 적어두기만 한다.
+	void refresh();
 
 	void registryGlobal(uint32_t name, const char *interface, uint32_t version);
 	void addToplevel(zwlr_foreign_toplevel_handle_v1 *handle);
@@ -113,11 +95,11 @@ private:
 	static void handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle);
 
 	QList<Window> m_windows;
-	QStringList m_visible;
+	QStringList m_runningApps;
 
 	wl_display *m_display = nullptr;
 	wl_registry *m_registry = nullptr;
-	// activate()가 좌석을 요구한다. Qt가 쓰는 연결과는 별개라 여기서도 받아둔다.
+	// activateApp()이 좌석을 요구한다. Qt가 쓰는 연결과는 별개라 여기서도 받아둔다.
 	wl_seat *m_seat = nullptr;
 	zwlr_foreign_toplevel_manager_v1 *m_manager = nullptr;
 	QSocketNotifier *m_notifier = nullptr;
@@ -141,7 +123,7 @@ const zwlr_foreign_toplevel_handle_v1_listener WindowList::handleListener = {
 	.closed = handleClosedCb,
 };
 
-WindowList::WindowList(QObject *parent) : QAbstractListModel(parent) {
+WindowList::WindowList(QObject *parent) : QObject(parent) {
 	m_display = wl_display_connect(nullptr);
 	if (m_display == nullptr) {
 		qWarning("pokidee-shell: cannot reach the compositor, no window list");
@@ -157,7 +139,7 @@ WindowList::WindowList(QObject *parent) : QAbstractListModel(parent) {
 
 	// 두 번 왕복한다: 첫 번째로 global들을 받고, 두 번째로 각 global이 보낸
 	// 초기 이벤트(이미 떠 있던 창들)를 받는다. 이래야 Dock이 처음 뜰 때부터
-	// 최소화된 창이 보인다.
+	// 이미 떠 있던 앱에 밑줄이 그어진다.
 	wl_display_roundtrip(m_display);
 	wl_display_roundtrip(m_display);
 
@@ -171,7 +153,7 @@ WindowList::WindowList(QObject *parent) : QAbstractListModel(parent) {
 			}
 		});
 
-	commit();
+	refresh();
 }
 
 WindowList::~WindowList() {
@@ -191,79 +173,39 @@ WindowList::~WindowList() {
 	}
 }
 
-int WindowList::rowCount(const QModelIndex &parent) const {
-	return parent.isValid() ? 0 : m_visible.size();
+QStringList WindowList::runningApps() const {
+	return m_runningApps;
 }
 
-int WindowList::count() const {
-	return m_visible.size();
-}
-
-QVariant WindowList::data(const QModelIndex &index, int role) const {
-	const int row = visibleWindowAt(index.row());
-	if (row < 0) {
-		return QVariant();
+bool WindowList::activateApp(const QString &appId) {
+	if (appId.isEmpty() || m_seat == nullptr) {
+		return false;
 	}
-	const Window &window = m_windows.at(row);
-	switch (role) {
-	case AppIdRole:
-		return window.appId;
-	case TitleRole:
-		return window.title;
-	default:
-		return QVariant();
-	}
-}
-
-QHash<int, QByteArray> WindowList::roleNames() const {
-	return {
-		{AppIdRole, "appId"},
-		{TitleRole, "title"},
-	};
-}
-
-void WindowList::activate(int row) {
-	const int index = visibleWindowAt(row);
-	if (index < 0 || m_seat == nullptr) {
-		return;
-	}
-	zwlr_foreign_toplevel_handle_v1_activate(m_windows.at(index).handle, m_seat);
-	// 컴포지터가 상태를 되돌려 보내면 tile이 사라진다. 여기서 지우지 않는다.
-	wl_display_flush(m_display);
-}
-
-QStringList WindowList::visibleSnapshot() const {
-	QStringList visible;
 	for (const Window &window : m_windows) {
-		if (window.minimized) {
-			visible << window.appId + QLatin1Char('\n') + window.title;
+		if (window.appId != appId) {
+			continue;
 		}
+		zwlr_foreign_toplevel_handle_v1_activate(window.handle, m_seat);
+		// 컴포지터가 상태를 되돌려 보내면 목록이 갱신된다. 여기서 지우지 않는다.
+		wl_display_flush(m_display);
+		return true;
 	}
-	return visible;
+	return false;
 }
 
-int WindowList::visibleWindowAt(int row) const {
-	if (row < 0) {
-		return -1;
-	}
-	int seen = 0;
-	for (int i = 0; i < m_windows.size(); i++) {
-		if (m_windows.at(i).minimized && seen++ == row) {
-			return i;
+void WindowList::refresh() {
+	QStringList apps;
+	for (const Window &window : m_windows) {
+		// app_id가 아직 안 온 창은 빈 문자열이다. 그걸로 밑줄이 그어질 일은 없다.
+		if (!window.appId.isEmpty()) {
+			apps << window.appId;
 		}
 	}
-	return -1;
-}
-
-void WindowList::commit() {
-	QStringList visible = visibleSnapshot();
-	if (visible == m_visible) {
+	if (apps == m_runningApps) {
 		return;
 	}
-	beginResetModel();
-	m_visible = visible;
-	endResetModel();
-	emit countChanged();
+	m_runningApps = apps;
+	emit runningAppsChanged();
 }
 
 void WindowList::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
@@ -284,7 +226,6 @@ void WindowList::registryGlobal(uint32_t name, const char *interface, uint32_t v
 void WindowList::addToplevel(zwlr_foreign_toplevel_handle_v1 *handle) {
 	Window window;
 	window.handle = handle;
-	window.minimized = false;
 	m_windows.append(window);
 	zwlr_foreign_toplevel_handle_v1_add_listener(handle, &handleListener, this);
 }
@@ -326,13 +267,10 @@ void WindowList::managerFinishedCb(void *data, zwlr_foreign_toplevel_manager_v1 
 
 void WindowList::handleTitleCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle,
 		const char *title) {
-	WindowList *self = static_cast<WindowList *>(data);
-	for (Window &window : self->m_windows) {
-		if (window.handle == handle) {
-			window.title = QString::fromUtf8(title);
-			return;
-		}
-	}
+	// 제목은 Dock이 쓰지 않는다. 리스너 자리는 채워야 해서 빈 채로 둔다.
+	Q_UNUSED(data);
+	Q_UNUSED(handle);
+	Q_UNUSED(title);
 }
 
 void WindowList::handleAppIdCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle,
@@ -362,33 +300,22 @@ void WindowList::handleOutputLeaveCb(void *data, zwlr_foreign_toplevel_handle_v1
 
 void WindowList::handleStateCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle,
 		wl_array *state) {
-	WindowList *self = static_cast<WindowList *>(data);
-	const uint32_t *states = static_cast<const uint32_t *>(state->data);
-	const int count = state->size / sizeof(uint32_t);
-	for (Window &window : self->m_windows) {
-		if (window.handle != handle) {
-			continue;
-		}
-		// state는 바뀐 비트가 아니라 전체 목록이 온다.
-		window.minimized = false;
-		for (int i = 0; i < count; i++) {
-			if (states[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED) {
-				window.minimized = true;
-			}
-		}
-		return;
-	}
+	// 최소화/최대화는 Dock이 쓰지 않는다. 밑줄은 "그 앱의 창이 있는가"만 보고,
+	// 최소화된 창도 창이므로 되살리는 일은 activateApp이 맡는다.
+	Q_UNUSED(data);
+	Q_UNUSED(handle);
+	Q_UNUSED(state);
 }
 
 void WindowList::handleDoneCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle) {
 	Q_UNUSED(handle);
-	static_cast<WindowList *>(data)->commit();
+	static_cast<WindowList *>(data)->refresh();
 }
 
 void WindowList::handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle) {
 	WindowList *self = static_cast<WindowList *>(data);
 	self->removeToplevel(handle);
-	self->commit();
+	self->refresh();
 }
 
 int main(int argc, char *argv[]) {

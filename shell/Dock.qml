@@ -2,12 +2,13 @@ pragma ComponentBehavior: Bound
 
 // Pokidee dock — a floating, fully custom-drawn dock.
 //
-// Everything here is drawn from primitives (Rectangle/Column/Row/Text): no Qt
-// Quick Controls, so the look is entirely ours. C++ only supplies what QML
-// cannot do: launching apps (`launcher.launch`).
+// Everything here is drawn from primitives (Rectangle/Row/Text): no Qt Quick
+// Controls, so the look is entirely ours. C++ only supplies what QML cannot do:
+// launching apps (`launcher.launch`) and the window list (`windows`).
 //
-// Launchers sit on the top row. The row under the divider is a placeholder for
-// the window list, which the shell already receives but does not draw yet.
+// Launchers sit on one row. An app that has a window gets a short underline under
+// its icon, like a taskbar: click it to bring that window back (or forward, if it
+// is already visible), or to launch the app when it has no window at all.
 import QtQuick
 import org.kde.layershell as LayerShell
 
@@ -31,24 +32,22 @@ Window {
     readonly property int gap: 10
     readonly property int pad: 10
     readonly property int bottomInset: 8 // visual gap under the dock
-    readonly property int rowGap: 6 // launcher row ↔ divider ↔ window row
-    readonly property int dividerHeight: 1
-    readonly property int windowRowHeight: 16
     // Everything from the screen's bottom edge up to the bar's top edge,
     // including the transparent inset below the bar.
     readonly property int reservedHeight: iconSize + 2 * pad + bottomInset
-        + 2 * rowGap + dividerHeight + windowRowHeight
 
     readonly property int launcherWidth:
         apps.count * iconSize + Math.max(0, apps.count - 1) * gap
 
-    // What each icon launches. Edit freely.
+    // What each icon launches, and which window belongs to it. appId is the key
+    // into the shell's window list (main.cpp). Note the two foot entries share
+    // one appId: a foot window underlines Terminal and Editor both.
     ListModel {
         id: apps
-        ListElement { name: "Terminal"; command: "foot" }
-        ListElement { name: "Launcher"; command: "fuzzel" }
-        ListElement { name: "Editor"; command: "foot -e nano" }
-        ListElement { name: "Firefox"; command: "firefox" }
+        ListElement { name: "Terminal"; command: "foot"; appId: "foot" }
+        ListElement { name: "Launcher"; command: "fuzzel"; appId: "fuzzel" }
+        ListElement { name: "Editor"; command: "foot -e nano"; appId: "foot" }
+        ListElement { name: "Firefox"; command: "firefox"; appId: "firefox" }
     }
 
     width: 2 * pad + launcherWidth
@@ -63,10 +62,7 @@ Window {
         border.width: 1
 
         Row {
-            id: launchers
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: root.pad
+            anchors.centerIn: parent
             spacing: root.gap
 
             Repeater {
@@ -77,6 +73,11 @@ Window {
                     required property int index
                     required property string name
                     required property string command
+                    required property string appId
+
+                    // A window of this app exists (visible or minimized alike).
+                    readonly property bool running:
+                        windows.runningApps.indexOf(icon.appId) >= 0
 
                     width: root.iconSize
                     height: root.iconSize
@@ -96,7 +97,14 @@ Window {
 
                     TapHandler {
                         id: tap
-                        onTapped: launcher.launch(icon.command)
+                        // Bring this app's window forward — the compositor also
+                        // restores it if it was minimized. Only launch when the
+                        // app has no window at all.
+                        onTapped: {
+                            if (!windows.activateApp(icon.appId)) {
+                                launcher.launch(icon.command)
+                            }
+                        }
                     }
 
                     Text {
@@ -105,33 +113,20 @@ Window {
                         color: "#f2f2f7"
                         font.pixelSize: 20
                     }
+
+                    // The taskbar-style underline for a running app.
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 4
+                        width: 16
+                        height: 3
+                        radius: 1.5
+                        color: "#f2f2f7"
+                        visible: icon.running
+                    }
                 }
             }
-        }
-
-        Rectangle {
-            id: divider
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: launchers.bottom
-            anchors.topMargin: root.rowGap
-            width: root.launcherWidth
-            height: root.dividerHeight
-            color: "#33ffffff"
-        }
-
-        // Placeholder for the window list — the shell already tracks windows
-        // (`windows` in main.cpp), drawing them here is the next step.
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: divider.bottom
-            anchors.topMargin: root.rowGap
-            width: root.launcherWidth
-            height: root.windowRowHeight
-            text: "여러창"
-            color: "#8e8e93"
-            font.pixelSize: 12
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
         }
     }
 }
