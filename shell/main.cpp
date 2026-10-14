@@ -52,8 +52,8 @@ public:
 	QStringList runningApps() const;
 
 	// Dock 아이콘 클릭. 그 앱의 창을 앞으로 보낸다 — 최소화돼 있었으면 컴포지터가
-	// 되살린다(request_activate → focus_toplevel). 그런 창이 없으면 false를
-	// 돌려준다. 호출한 쪽이 새로 띄우라는 뜻이다.
+	// 되살린다(request_activate → focus_toplevel). 최소화된 창이 있으면 그걸 먼저
+	// 고른다. 그런 창이 없으면 false를 돌려준다. 호출한 쪽이 새로 띄우라는 뜻이다.
 	Q_INVOKABLE bool activateApp(const QString &appId);
 
 signals:
@@ -63,6 +63,9 @@ private:
 	struct Window {
 		zwlr_foreign_toplevel_handle_v1 *handle;
 		QString appId;
+		// activateApp()이 "사용자가 볼 수 없는 창"을 골라내는 데 쓴다. 밑줄은
+		// 이걸 보지 않는다 (보이는 창도 창이므로).
+		bool minimized;
 	};
 
 	// 프로토콜은 app_id를 보낸 뒤 done으로 "여기까지가 전부"라고 알린다. 그래서
@@ -181,16 +184,25 @@ bool WindowList::activateApp(const QString &appId) {
 	if (appId.isEmpty() || m_seat == nullptr) {
 		return false;
 	}
+	// 최소화된 창을 먼저 고른다. 그게 사용자가 볼 수 없는 창이다 — 첫 일치를
+	// 그냥 쓰면, 한 창이 숨겨진 앱에서 매번 보이는 창만 앞으로 나와 숨은 창은
+	// 영영 안 돌아온다 (파이어폭스 창 두 개일 때 이렇게 됐다).
+	const Window *target = nullptr;
 	for (const Window &window : m_windows) {
 		if (window.appId != appId) {
 			continue;
 		}
-		zwlr_foreign_toplevel_handle_v1_activate(window.handle, m_seat);
-		// 컴포지터가 상태를 되돌려 보내면 목록이 갱신된다. 여기서 지우지 않는다.
-		wl_display_flush(m_display);
-		return true;
+		if (target == nullptr || window.minimized) {
+			target = &window;
+		}
 	}
-	return false;
+	if (target == nullptr) {
+		return false;
+	}
+	zwlr_foreign_toplevel_handle_v1_activate(target->handle, m_seat);
+	// 컴포지터가 상태를 되돌려 보내면 목록이 갱신된다. 여기서 지우지 않는다.
+	wl_display_flush(m_display);
+	return true;
 }
 
 void WindowList::refresh() {
@@ -226,6 +238,7 @@ void WindowList::registryGlobal(uint32_t name, const char *interface, uint32_t v
 void WindowList::addToplevel(zwlr_foreign_toplevel_handle_v1 *handle) {
 	Window window;
 	window.handle = handle;
+	window.minimized = false;
 	m_windows.append(window);
 	zwlr_foreign_toplevel_handle_v1_add_listener(handle, &handleListener, this);
 }
@@ -300,11 +313,22 @@ void WindowList::handleOutputLeaveCb(void *data, zwlr_foreign_toplevel_handle_v1
 
 void WindowList::handleStateCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle,
 		wl_array *state) {
-	// 최소화/최대화는 Dock이 쓰지 않는다. 밑줄은 "그 앱의 창이 있는가"만 보고,
-	// 최소화된 창도 창이므로 되살리는 일은 activateApp이 맡는다.
-	Q_UNUSED(data);
-	Q_UNUSED(handle);
-	Q_UNUSED(state);
+	WindowList *self = static_cast<WindowList *>(data);
+	const uint32_t *states = static_cast<const uint32_t *>(state->data);
+	const int count = state->size / sizeof(uint32_t);
+	for (Window &window : self->m_windows) {
+		if (window.handle != handle) {
+			continue;
+		}
+		// state는 바뀐 비트가 아니라 전체 목록이 온다.
+		window.minimized = false;
+		for (int i = 0; i < count; i++) {
+			if (states[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED) {
+				window.minimized = true;
+			}
+		}
+		return;
+	}
 }
 
 void WindowList::handleDoneCb(void *data, zwlr_foreign_toplevel_handle_v1 *handle) {
