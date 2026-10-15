@@ -2,8 +2,10 @@
 
 나만의 Wayland 데스크톱 환경 — **wlroots 기반 컴포지터 + Qt6/QML 셸(100% 커스텀 드로잉)**.
 
-> **현재 상태 (2026-10-11)**
-> M1(기본 컴포지터) · M2(layer-shell) · M3(Dock·상단바) 완료. M4 진행 중.
+> **현재 상태 (2026-10-15)**
+> M1(기본 컴포지터) · M2(layer-shell) · M3(Dock·상단바) 완료. M4 진행 중 —
+> 창 장식·최소화/최대화·창 목록(Dock 밑줄)까지 끝났고, 애니메이션·멀티모니터·
+> HiDPI가 남았다. XWayland는 보류 (파이어폭스가 Wayland 네이티브).
 > 아래는 최초 계획서 원문이며, 실제 진행 상황은 이 문서 하단 로드맵과 다를 수 있다.
 
 ## 키바인드
@@ -11,9 +13,16 @@
 | 키 | 동작 |
 |---|---|
 | `Alt+Escape` | 컴포지터 종료 |
-| `Alt+F2` | 다음 창으로 포커스 순환 (**최소화된 창을 되살리는 유일한 방법**) |
+| `Alt+F2` | 다음 창으로 포커스 순환 (최소화된 창도 되살린다) |
 | `Alt+F9` | 포커스된 창 최소화 |
 | `Alt+F10` | 포커스된 창 최대화 토글 (상단바 아래 영역을 채움) |
+
+Dock에서 창이 있는 앱은 아이콘 밑에 밑줄이 그어진다. 그 아이콘을 누르면 창이 앞으로
+나오고, 최소화돼 있었으면 되살아난다. 창이 하나도 없는 앱은 대신 실행된다.
+
+아이콘은 freedesktop 아이콘 테마에서 이름으로 찾는다 (`foot`, `firefox`처럼 앱이 직접
+설치한 아이콘은 hicolor에서 찾아진다). 테마에 없는 이름은 앱 이름 첫 글자로 그려진다 —
+그래서 `fuzzel`은 아이콘이 없어 `L`, `kate`는 `breeze-icons`가 없으면 `K`로 나온다.
 
 `Alt+F1`은 쓰지 않는다 — 테스트 VM을 Proxmox 콘솔로 몰기 때문에 키가 VM에
 도달하기 전에 호스트가 먹는다.
@@ -94,8 +103,9 @@ pokidee/
 ## VM 준비 (1회성, 사용자가 VM에서 실행)
 
 1. 빌드/실행 의존성 설치:
-   `sudo pacman -S --needed base-devel git wlroots0.20 wayland wayland-protocols seatd foot mesa`
-   (`foot` = Wayland 네이티브 경량 터미널 — VM 테스트용)
+   `sudo pacman -S --needed base-devel git wlroots0.20 wayland wayland-protocols seatd foot mesa kate breeze-icons firefox`
+   (`foot` = Wayland 네이티브 경량 터미널 — VM 테스트용. `kate`·`firefox` = Dock 런처가
+   띄우는 앱. `breeze-icons` = kate의 아이콘 — 없으면 Dock에 `K` 글자가 나온다)
 2. seat: `sudo systemctl enable --now seatd` + `sudo usermod -aG seat $USER`
    → 재로그인 필요. 필요 시 `video` 그룹도 추가.
 3. 디스플레이 매니저 없이 **tty1에서 직접 실행** (X/Wayland 없음 = 날것 TTY).
@@ -148,9 +158,12 @@ pokidee/
 - **M1**: 기본 컴포지터 — 앱 표시, 창 이동/리사이즈, 키바인드, 종료 ✅
 - **M2**: layer-shell(`wlr_layer_shell_v1`) 등록 ✅
 - **M3**: Qt6/QML 셸(상단바·Dock), 100% 커스텀 컴포넌트
-  - Dock ✅ (호버·클릭 실행)
+  - Dock ✅ (호버·클릭 실행, 테마 아이콘, 창 있는 앱은 밑줄 — 눌러서 복원)
   - 상단바 ✅ (메뉴·시계, exclusive_zone으로 창이 안 가림)
 - **M4**: XWayland, HiDPI/fractional scaling, 멀티모니터, 창 장식, 애니메이션
-  - 최소화/최대화 ⬜ / 창 장식 ⬜ / 애니메이션 ⬜ / 멀티모니터 ⬜ / HiDPI·fractional ⬜
+  - 창 장식 ✅ (xdg-decoration SSD — 타이틀바 + 트래픽 라이트 3버튼)
+  - 최소화/최대화 ✅ (`Alt+F9` / `Alt+F10`, Dock 밑줄 클릭으로도 복원)
+  - 창 목록 ✅ (`zwlr_foreign_toplevel_management_v1` — 셸이 직접 바인딩)
+  - 애니메이션 ⬜ / 멀티모니터 ⬜ / HiDPI·fractional ⬜
   - XWayland ⬜ (Firefox가 Wayland 네이티브라 보류)
 - **M5**: macOS풍 디자인 적용
