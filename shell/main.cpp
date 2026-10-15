@@ -3,11 +3,14 @@
 // QML에는 없는 두 가지만 C++이 맡는다: 앱 실행(QProcess)과 창 목록(Wayland).
 // 그리는 건 전부 main.qml이 한다 (Qt Quick Controls 같은 스톡 위젯 없음).
 #include <QGuiApplication>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
+#include <QIcon>
 #include <QList>
 #include <QObject>
+#include <QPixmap>
 #include <QProcess>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QSocketNotifier>
 #include <QString>
 #include <QStringList>
@@ -29,6 +32,25 @@ public:
 		}
 		QProcess::startDetached(QStringLiteral("/bin/sh"),
 			{QStringLiteral("-c"), command});
+	}
+};
+
+// Dock 아이콘. QML의 Image가 "image://icon/foot"처럼 요청하면 freedesktop 아이콘
+// 테마에서 찾아 픽스맵으로 돌려준다. 테마에 그 이름이 없으면 빈 픽스맵을 주고,
+// Dock은 앱 이름 첫 글자로 되돌아간다. QIcon::fromTheme는 테마에 없으면 hicolor까지
+// 훑으므로 앱이 직접 설치한 아이콘(foot, firefox)도 찾아낸다.
+class IconProvider : public QQuickImageProvider {
+public:
+	IconProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+
+	QPixmap requestPixmap(const QString &id, QSize *size,
+			const QSize &requestedSize) override {
+		const int edge = requestedSize.width() > 0 ? requestedSize.width() : 48;
+		const QPixmap pixmap = QIcon::fromTheme(id).pixmap(edge, edge);
+		if (size != nullptr) {
+			*size = pixmap.size();
+		}
+		return pixmap;
 	}
 };
 
@@ -350,10 +372,17 @@ int main(int argc, char *argv[]) {
 
 	QGuiApplication app(argc, argv);
 
+	// 셸은 아이콘 테마를 고르지 않으므로 Qt는 hicolor까지만 본다. 앱이 직접
+	// 설치한 아이콘(foot, firefox)은 거기서 찾아지지만 KDE 앱(kate)의 아이콘은
+	// breeze에만 있다. breeze-icons가 없으면 그냥 못 찾고 글자로 떨어진다.
+	QIcon::setFallbackThemeName(QStringLiteral("breeze"));
+
 	Launcher launcher;
 	WindowList windows;
 
 	QQmlApplicationEngine engine;
+	// 엔진이 프로바이더를 가져간다 (수명 관리 포함).
+	engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
 	engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
 	engine.rootContext()->setContextProperty(QStringLiteral("windows"), &windows);
 

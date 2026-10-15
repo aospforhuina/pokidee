@@ -40,14 +40,18 @@ Window {
         apps.count * iconSize + Math.max(0, apps.count - 1) * gap
 
     // What each icon launches, and which window belongs to it. appId is the key
-    // into the shell's window list (main.cpp). Note the two foot entries share
-    // one appId: a foot window underlines Terminal and Editor both.
+    // into the shell's window list (main.cpp). The editor runs kate rather than
+    // "foot -e nano" so it has its own appId: a terminal-only editor shares
+    // foot's appId and both tiles light up for one window. iconName is a
+    // freedesktop icon-theme name, resolved by the shell's IconProvider; leave it
+    // empty when no icon exists (fuzzel ships none) and the tile shows the app's
+    // first letter instead.
     ListModel {
         id: apps
-        ListElement { name: "Terminal"; command: "foot"; appId: "foot" }
-        ListElement { name: "Launcher"; command: "fuzzel"; appId: "fuzzel" }
-        ListElement { name: "Editor"; command: "foot -e nano"; appId: "foot" }
-        ListElement { name: "Firefox"; command: "firefox"; appId: "firefox" }
+        ListElement { name: "Terminal"; command: "foot"; appId: "foot"; iconName: "foot" }
+        ListElement { name: "Launcher"; command: "fuzzel"; appId: "fuzzel"; iconName: "" }
+        ListElement { name: "Editor"; command: "kate"; appId: "org.kde.kate"; iconName: "kate" }
+        ListElement { name: "Firefox"; command: "firefox"; appId: "firefox"; iconName: "firefox" }
     }
 
     width: 2 * pad + launcherWidth
@@ -74,6 +78,7 @@ Window {
                     required property string name
                     required property string command
                     required property string appId
+                    required property string iconName
 
                     // A window of this app exists (visible or minimized alike).
                     readonly property bool running:
@@ -107,8 +112,22 @@ Window {
                         }
                     }
 
+                    // The app's own icon when the theme has one (the shell's
+                    // IconProvider resolves the name), otherwise its first letter
+                    // — a missing icon must not leave an empty tile.
+                    Image {
+                        id: appIcon
+                        anchors.centerIn: parent
+                        source: icon.iconName.length > 0
+                            ? "image://icon/" + icon.iconName : ""
+                        sourceSize.width: 32
+                        sourceSize.height: 32
+                        smooth: true
+                    }
+
                     Text {
                         anchors.centerIn: parent
+                        visible: appIcon.status !== Image.Ready
                         text: icon.name.charAt(0)
                         color: "#f2f2f7"
                         font.pixelSize: 20
