@@ -1926,6 +1926,11 @@ int main(int argc, char *argv[]) {
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
+	/* wlroots asserts that nobody is still listening when it tears its managers
+	 * down, so these two must go before wl_display_destroy — leaving them behind
+	 * is an abort on every exit, not a clean shutdown. */
+	wl_list_remove(&server.new_decoration.link);
+	wl_list_remove(&server.new_layer_surface.link);
 
 	wl_list_remove(&server.cursor_motion.link);
 	wl_list_remove(&server.cursor_motion_absolute.link);
