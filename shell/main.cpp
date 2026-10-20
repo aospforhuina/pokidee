@@ -32,11 +32,14 @@ public:
 			return;
 		}
 		QProcess process;
+		process.setProgram(QStringLiteral("/bin/sh"));
+		process.setArguments({QStringLiteral("-c"), command});
 		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
 		env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
 		process.setProcessEnvironment(env);
-		process.startDetached(QStringLiteral("/bin/sh"),
-			{QStringLiteral("-c"), command});
+		// Must be the instance overload: the static startDetached(program, args)
+		// builds its own QProcess and would drop the environment above.
+		process.startDetached(nullptr);
 	}
 };
 
