@@ -1,0 +1,211 @@
+# Pokidee 구현 계획 · 상세
+
+사용자용 요약은 [README.md](README.md). 이 문서는 설계 결정, 구현 상세, 검증
+방법, 앞으로 할 일을 담는다.
+
+**최종 갱신: 2026-10-20**
+
+## 왜 이걸 하는가
+
+KDE 디자인에 만족하지 못해 **직접 UI/UX를 정하는 Wayland 데스크톱 환경**을
+만든다. 컴포지터를 백지에서 짜는 건 비현실적이라 **wlroots**를 기반으로 한다.
+
+전략: **동작하는 최소 컴포지터를 먼저 만들고, 그 위에 디자인을 나중에 씌운다.**
+
+디자인 종속성 배제 원칙: 어떤 툴킷도 UI 외형을 강제하면 안 된다. 그래서 셸은
+**Qt/QML 100% 커스텀 드로잉**(스톡 위젯 0개, Qt는 폰트·GL·애니메이션 엔진으로만)
+으로 만든다.
+
+## 확정된 결정
+
+| 항목 | 결정 | 근거 |
+|---|---|---|
+| 컴포지터 코어 | **C**, wlroots 0.20.2, tinywl 포크 | |
+| UI 셸 | 별도 Wayland 클라이언트 + layer-shell, Qt6/QML 100% 커스텀 | |
+| 개발 / 테스트 | 메인컴 = 코드·git / **VM tty1 = 검증** | |
+| 코드 동기화 | git (VM이 pull) | |
+| seat 관리 | seatd 데몬 (VM) | |
+| 트리거 | `Alt+F9` 최소화, `Alt+F10` 최대화, `Alt+F2` 순환(최소화 복원 포함) | 조작 UI가 없으면 검증 자체가 불가 |
+| 타이틀바 텍스트 | **넣지 않음** (색 막대 + 버튼 3개만) | wlroots에 텍스트 렌더 API가 없음 |
+| 애니메이션 | **위치 슬라이드만** (페이드 아님) | `wlr_scene_rect`에 opacity가 없다(버퍼에만 있음) → 타이틀바가 페이드에서 빠져 어색해짐 |
+| CSD 클라이언트 | **항상 `SERVER_SIDE` 강제** | 요청은 선호일 뿐이고 `set_mode`는 컴포지터 결정. 창마다 모양이 달라지는 걸 막는다 |
+| 출력 모드 | `POKIDEE_OUTPUT_MODE=WxH` 환경변수, 없으면 EDID 최우선 | VM의 bochs가 실제 화면(1920x1080)보다 작은 1280x800을 "최우선"으로 알려준다 |
+| 내장 앱 | **컴포지터에 넣지 않는다** — 터미널·설정은 별도 클라이언트 | 컴포지터 코드 비대화 방지 |
+| XWayland | **범위 제외** | Firefox가 Wayland 네이티브. X11 surface 핸들러 일습을 새로 만들어야 해서 M4에서 가장 큼 |
+
+## 검증 전략 — VM tty1 하나뿐
+
+**중첩 X11 실행은 폐기됐다 (사용자 지시).** 메인컴 Xorg에 DRI3/MIT-SHM이 없어
+`Failed to create allocator`로 즉사하고, 실제 DRM/seat 경로도 검증하지 못한다.
+**다시 제안하지 않는다.**
+
+검증은 VM tty1 루프로만 한다:
+
+```sh
+cd ~/pokidee && ./run.sh
+```
+
+사용자가 실행하고, 메인컴에서 SSH로 `/tmp/pokidee-run.log`·`/tmp/dock.log`를
+읽는다. **키보드·마우스 동작은 직접 볼 수 없으므로 사용자 확인이 필수다.**
+headless 백엔드는 기동 확인(무크래시)에만 쓴다.
+
+⚠️ Proxmox 콘솔이 기능키를 가로챈다 — **`Alt+F1`은 VM까지 도달하지 않는다(실측).**
+키바인드는 도달이 확인된 키로 고른다 (`Alt+F9`, `Alt+F10` 확인됨).
+
+### 진단 도구 (실제로 쓴 것)
+
+```sh
+# 크래시 원인 — 백트레이스보다 assert 메시지가 훨씬 빠르다
+coredumpctl list
+coredumpctl dump <PID> | strings | grep -iE "assert|pokidee\.c"
+
+# kate 같은 앱이 어떤 환경으로 떴는지
+tr '\0' '\n' < /proc/$(pgrep -x kate | head -1)/environ | grep QT_WAYLAND
+```
+
+## 환경 사실 (실측)
+
+- pkg-config 이름은 **`wlroots-0.20`** (`wlroots` 아님)
+- **소스 정본: `https://gitlab.freedesktop.org/wlroots/wlroots.git` (tag `0.20.2`)**
+  ⚠️ GitHub `swaywm/wlroots`는 2022년 archived — 낡은 API
+- VM: bochs GPU가 1280x800을 최우선 모드로 알려줌 → `POKIDEE_OUTPUT_MODE` 필요
+- VM에 GPU 없음 → 컴포지터는 GLES2 렌더러, 셸은 `QT_QUICK_BACKEND=software`
+- VM에 **한글 폰트 없음** → 셸 텍스트는 전부 영어
+- VM 아이콘 테마: `adwaita-icon-theme` 51은 symbolic만 넣어 앱 아이콘이 없다.
+  실제 full-color 앱 아이콘은 `hicolor`에 앱이 직접 넣은 `foot`·`firefox`뿐.
+  KDE 앱 아이콘은 `breeze-icons`에 있어 `QIcon::setFallbackThemeName("breeze")`로 본다
+
+## 아키텍처 메모
+
+### 씬 트리
+
+```
+toplevel_tree
+ └── scene_tree          ← 래퍼. node.data = pokidee_toplevel
+      ├── titlebar (rect + 버튼 3개, y=0)
+      └── surface_tree   ← wlr_scene_xdg_surface_create() 결과 (y=TITLEBAR_H)
+```
+
+- `toplevel_window_box()` = 사용자가 보는 창 전체(타이틀바 포함) — 히트테스트 기준
+- `xdg_toplevel->base->data` 는 `surface_tree` (popup 좌표의 기준)
+- `toplevel_from_xdg()` = `surface_tree->node.parent->node.data`
+
+### 창 목록 (컴포지터 ↔ 셸)
+
+wlroots 0.20이 `zwlr_foreign_toplevel_management_v1` **서버 쪽을 통째로 제공**한다.
+컴포지터는 상태를 핸들에 실어보내기만 하고, 셸은 **자체 Wayland 연결**로 직접
+바인딩한다(Qt Wayland 내부 API를 건드리지 않기 위해).
+
+QML은 **프로퍼티 읽기만** 의존성으로 잡고 함수 호출은 잡지 못한다. 그래서
+`hasWindow(appId)` 함수 대신 `runningApps` 프로퍼티를 내보내고, 각 아이콘이
+거기서 자기 appId를 찾는다 — 그래야 밑줄 바인딩이 다시 평가된다.
+
+## 마일스톤 진행 상황
+
+### M1 — 기본 컴포지터 ✅
+tinywl 0.20.2 포크. `compositor/src/pokidee.c`.
+
+### M2 — layer-shell ✅
+`wlr_layer_shell_v1_create(display, 4)`.
+
+### M3 — Qt/QML 셸 ✅
+- Dock: 호버·클릭 실행, 테마 아이콘, 창 있는 앱은 밑줄
+- 상단바: 메뉴·시계 자리표시, `exclusive_zone`으로 창이 안 가림
+- 셸 진입점은 `main.cpp` 하나 — `qputenv`로 layer-shell 통합을 켜야 한다
+  (layer-shell-qt QML 모듈은 너무 늦게 호출해서 실패)
+
+### M4 — 창 관리
+
+| 항목 | 상태 | 커밋 |
+|---|---|---|
+| 최대화 | ✅ | `eacb9f8` |
+| 최소화 | ✅ | `91a173f`, `be7fb56` |
+| 창 장식 (xdg-decoration SSD) | ✅ | `dc5a123`, `b741aa3`, `6f72ae7` |
+| 창 목록 (foreign-toplevel) | ✅ | |
+| 최대화 폭 버그 (exclusive zone) | ✅ | `dfc7563` |
+| 독 밑줄 + 최소화 창 우선 복원 | ✅ | `16102bf`, `98612db` |
+| 종료 크래시 (리스너 누락) | ✅ | `f158d7d` |
+| 런처 layer-shell 누출 | ✅ | `55804e3` |
+| 애니메이션 | ⬜ | |
+| HiDPI / fractional | ⬜ | |
+| 멀티모니터 | ⬜ | |
+
+**남은 작업 상세:**
+
+- **애니메이션** — 서버 레벨 타이머 1개(`wl_event_loop_add_timer` +
+  `wl_event_source_timer_update(…, 16)`). 창 map 시 아래에서 올라오기,
+  최소화/복원 슬라이드, 최대화 토글 위치 보간(~150ms ease-out).
+  불확실: 타이머 콜백의 노드 변경만으로 프레임이 갱신되는지 — 안 되면
+  `wlr_scene_output_commit()` 명시 호출. **스크린샷 검증 불가 → 사용자 눈 필요**
+- **HiDPI** — `wlr_viewporter_create()` + `wlr_fractional_scale_manager_v1_create()`.
+  실제 배율 지정은 하지 않는다(출력이 저해상도라 scale=1이 정답)
+- **멀티모니터** — "첫 output" 하드코딩을 **커서가 있는 output** 기준으로 교체
+  (`toplevel_output()` 재사용). VM에 output이 1개뿐이라 **코드 리뷰로만 검증**
+
+### M5 — macOS풍 디자인 ⬜
+셸 외형, 창 장식 외형, 애니메이션 곡선. 사용자가 원래 목표한 단계.
+
+## 겪은 함정 (다시 빠지지 않게)
+
+### 1. `wlr_scene_rect`에는 opacity가 없다
+버퍼 노드에만 있다. 그래서 페이드 애니메이션은 타이틀바가 빠져 어색해진다.
+
+### 2. wlroots 매니저 리스너는 반드시 제거한다
+`main()`이 `new_decoration`·`new_layer_surface`를 `wl_signal_add`하고
+`wl_list_remove`를 빠뜨려서 **매 종료마다 SIGABRT**였다. wlroots가 자기 매니저를
+파괴할 때 리스너 목록이 비어 있기를 assert한다:
+
+```
+types/wlr_xdg_decoration_v1.c:265: handle_display_destroy:
+Assertion `wl_list_empty(&manager->events.new_toplevel_decoration.listener_list)' failed.
+```
+
+크래시 전에 화면 정리가 중단되므로 "멈춘 화면"이 남는다.
+**새 매니저에 리스너를 달면 `main()` 끝 제거 묶음에 반드시 넣는다.**
+
+### 3. `QProcess::startDetached(program, args)`는 정적 오버로드를 고른다
+정적 버전은 내부에 임시 `QProcess`를 만들어 쓰므로 `setProcessEnvironment()`가
+**무시된다**. 코드는 반영되고 빌드도 되는데 효과가 없다 — "코드가 반영 안 된
+것 같다"로 나타난다. 반드시 `setProgram`/`setArguments` + 비정적
+`startDetached(nullptr)`(qprocess.h:136)를 쓴다.
+
+### 4. 셸의 layer-shell 통합이 런처가 띄운 앱에 상속된다
+`QT_WAYLAND_SHELL_INTEGRATION=layer-shell`은 셸 자신의 창을 위한 것이다. 런처가
+띄운 Qt 앱(kate)이 이걸 물려받으면 xdg-toplevel이 아니라 **layer surface**로
+뜬다 → 장식 없음(3버튼 없음), 앵커 없어 화면을 꽉 채움, 메뉴 실패
+(`Cannot attach popup of unknown type`). 자식 환경에서 이 변수를 지운다.
+
+### 5. wlroots는 layer-shell exclusive zone에서 **한쪽 edge만** 예약한다
+`Top` 단독 또는 `Top|Left|Right` → TOP, `Bottom`/`Left|Right|Bottom` → BOTTOM,
+`Left` → LEFT, `Right` → RIGHT, 네 개 전부 → NONE. 이걸 잘못 다뤄 최대화 창이
+화면 폭을 못 채우는 버그가 있었다(`dfc7563`).
+
+### 6. 파이어폭스는 xdg-decoration 객체를 아예 만들지 않는다
+VM 로그에 0건 (실측). 따라서 컴포지터 정책으로 장식을 붙일 수 없다. 대신
+VM 파이어폭스 프로필 `user.js`에 `browser.tabs.inTitlebar=0` +
+`gsettings set org.gnome.desktop.wm.preferences button-layout ":minimize,maximize,close"`
+(GTK 기본값이 `appmenu:close`라 X 버튼만 나온다).
+
+### 7. `wl_list_insert`는 맨 앞에 넣는다
+`focus_toplevel`이 창을 리스트 맨 앞으로 옮기므로 `toplevels.prev`가 가장
+오래전에 포커스된 창이다 → `Alt+F2`가 LRU부터 순환한다.
+
+### 8. QML은 프로퍼티 읽기만 의존성으로 잡는다
+함수 호출은 잡지 못한다. 그래서 `runningApps` 같은 프로퍼티로 내보낸다.
+
+## 디버깅 기록
+
+- **최대화 폭 버그** — `MARK usable 1280x616+0+28` vs 수정 전 `1224x616+28+28`로
+  수치 증명
+- **독 밑줄** — headless에서 `qml: RUNNING [foot]` + `DOCK w=242 h=76 reserved=76`
+- **아이콘** — headless에서 `ICON [foot] status=1 32x32` (로드 성공),
+  `ICON [kate] status=3 0x0` (테마에 없어 Error → 글자 폴백)
+
+## 열려 있는 항목
+
+- Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 추정**,
+  크래시 두 건이 정리된 뒤에도 보이면 실제 렌더 문제로 조사
+- `push-logs.sh`가 꺼져 있는 `arch@100.118.148.101`을 가리킴 — 재지정 필요
+- 메인 repo를 GitHub(`git@github.com:aospforhuina/pokidee.git`)로 **아직 push 안 함**
+  (외부로 나가는 작업이라 확인 후 진행)
+- 상단바 메뉴는 자리표시 상태 — M5에서 실제 동작 붙임
