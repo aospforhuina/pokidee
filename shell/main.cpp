@@ -25,12 +25,17 @@ class Launcher : public QObject {
 public:
 	using QObject::QObject;
 
-	// 셸에 넘겨 백그라운드로 띄운다 (예: "foot", "foot -e vim").
+	// 셸에 넘겨 백그라운드로 띄운다 (예: "foot", "kate"). 앱은 평범한 데스크톱
+	// 창이어야 하므로 셸이 쓰는 layer-shell 통합을 물려주지 않는다.
 	Q_INVOKABLE void launch(const QString &command) {
 		if (command.isEmpty()) {
 			return;
 		}
-		QProcess::startDetached(QStringLiteral("/bin/sh"),
+		QProcess process;
+		QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+		env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
+		process.setProcessEnvironment(env);
+		process.startDetached(QStringLiteral("/bin/sh"),
 			{QStringLiteral("-c"), command});
 	}
 };
