@@ -1271,6 +1271,22 @@ static struct wlr_output *toplevel_output(struct pokidee_server *server,
 	return fallback->wlr_output;
 }
 
+/* The output the pointer is on — where a new window should appear, so it opens
+ * in front of the user rather than on whichever output was plugged in first. */
+static struct wlr_output *cursor_output(struct pokidee_server *server) {
+	struct wlr_output *output = wlr_output_layout_output_at(
+		server->output_layout, server->cursor->x, server->cursor->y);
+	if (output != NULL) {
+		return output;
+	}
+	if (wl_list_empty(&server->outputs)) {
+		return NULL;
+	}
+	struct pokidee_output *fallback =
+		wl_container_of(server->outputs.next, fallback, link);
+	return fallback->wlr_output;
+}
+
 /* Space left between a maximized window and the dock. Flush against it the two
  * read as one surface. */
 #define MAXIMIZED_BOTTOM_GAP 8
@@ -1527,11 +1543,11 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	toplevel->handle =
 		wlr_foreign_toplevel_handle_v1_create(server->foreign_toplevels);
 
-	/* Place it inside the area the shell's bar leaves free. */
-	if (!wl_list_empty(&server->outputs)) {
-		struct pokidee_output *output =
-			wl_container_of(server->outputs.next, output, link);
-		struct wlr_box usable = output_usable_area(server, output->wlr_output);
+	/* Place it inside the area the shell's bar leaves free, on the output the
+	 * pointer is on so it opens where the user is looking. */
+	struct wlr_output *output = cursor_output(server);
+	if (output != NULL) {
+		struct wlr_box usable = output_usable_area(server, output);
 		wlr_scene_node_set_position(&toplevel->scene_tree->node,
 			usable.x, usable.y);
 	}
@@ -1682,11 +1698,9 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 		wl_container_of(listener, server, new_layer_surface);
 	struct wlr_layer_surface_v1 *wlr_layer_surface = data;
 
-	/* The client may not have picked an output; assign the first one. */
-	if (wlr_layer_surface->output == NULL && !wl_list_empty(&server->outputs)) {
-		struct pokidee_output *output =
-			wl_container_of(server->outputs.next, output, link);
-		wlr_layer_surface->output = output->wlr_output;
+	/* The client may not have picked an output; use the one under the pointer. */
+	if (wlr_layer_surface->output == NULL) {
+		wlr_layer_surface->output = cursor_output(server);
 	}
 
 	struct pokidee_layer_surface *layer_surface =
