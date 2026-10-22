@@ -89,6 +89,10 @@ struct pokidee_server {
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs;
 	struct wl_listener new_output;
+
+	/* All running animations, and the one timer that drives them. */
+	struct wl_list anims;
+	struct wl_event_source *anim_timer;
 };
 
 struct pokidee_layer_surface {
@@ -130,6 +134,9 @@ struct pokidee_toplevel {
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
+	/* Sliding into place after opening, or into/out of the dock when minimized.
+	 * The frame timer in the server drives every animation from `server->anims`. */
+	struct pokidee_anim *anim;
 	/* The shell's view of this window. wlroots only carries the state around;
 	 * every field it holds is put there by us. */
 	struct wlr_foreign_toplevel_handle_v1 *handle;
@@ -203,6 +210,27 @@ static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
 static void decoration_apply_mode(struct pokidee_decoration *decoration);
 static struct pokidee_toplevel *toplevel_from_xdg(
 		struct wlr_xdg_toplevel *xdg_toplevel);
+
+/* Window animations: a short vertical slide, nothing else.
+ *
+ * There is no fade: wlr_scene_rect has no opacity (only buffers do), so fading a
+ * window would leave its titlebar behind and look broken. Sliding moves the
+ * whole scene tree, titlebar included.
+ *
+ * Every animation is a function of time, not of frame count — the compositor may
+ * render slower than the timer ticks (especially here, with no GPU), and
+ * integrating per frame would make the duration depend on load. */
+#define ANIM_MS 150
+#define ANIM_TICK_MS 16
+/* How far below its resting place a window starts, and how far towards the dock
+ * it slides when minimized. */
+#define ANIM_SLIDE_PX 24
+
+struct pokidee_anim;
+
+static void anim_cancel(struct pokidee_toplevel *toplevel);
+static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
+		bool hide_at_end);
 
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
@@ -1040,6 +1068,14 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
 
+	/* Park it below where it belongs and let the slide bring it up. Doing this
+	 * before anim_start() matters: the animation takes its start from wherever
+	 * the node is at that moment. */
+	struct wlr_scene_node *node = &toplevel->scene_tree->node;
+	int rest_x = node->x, rest_y = node->y;
+	wlr_scene_node_set_position(node, rest_x, rest_y + ANIM_SLIDE_PX);
+	anim_start(toplevel, rest_x, rest_y, false);
+
 	focus_toplevel(toplevel);
 }
 
@@ -1085,6 +1121,9 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	/* Called when the xdg_toplevel is destroyed. */
 	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
 
+	/* An in-flight slide holds a pointer to this toplevel. */
+	anim_cancel(toplevel);
+
 	wl_list_remove(&toplevel->map.link);
 	wl_list_remove(&toplevel->unmap.link);
 	wl_list_remove(&toplevel->commit.link);
@@ -1116,6 +1155,9 @@ static void begin_interactive(struct pokidee_toplevel *toplevel,
 	 * compositor stops propagating pointer events to clients and instead
 	 * consumes them itself, to move or resize windows. */
 	struct pokidee_server *server = toplevel->server;
+
+	/* A slide in flight would fight the pointer for the window's position. */
+	anim_cancel(toplevel);
 
 	server->grabbed_toplevel = toplevel;
 	server->cursor_mode = mode;
@@ -1312,14 +1354,17 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 		if (output != NULL) {
 			struct wlr_box usable = output_usable_area(server, output);
 			usable.height -= MAXIMIZED_BOTTOM_GAP;
-			wlr_scene_node_set_position(node, usable.x, usable.y);
+			/* The client gets its new size immediately — only the position
+			 * slides, since the size jumps with the client's next buffer
+			 * anyway. */
+			anim_start(toplevel, usable.x, usable.y, false);
 			/* The titlebar is part of the window, so the client only
 			 * gets what is left below it. */
 			wlr_xdg_toplevel_set_size(xdg_toplevel, usable.width,
 				usable.height - toplevel->titlebar_height);
 		}
 	} else {
-		wlr_scene_node_set_position(node, toplevel->saved.x, toplevel->saved.y);
+		anim_start(toplevel, toplevel->saved.x, toplevel->saved.y, false);
 		wlr_xdg_toplevel_set_size(xdg_toplevel,
 			toplevel->saved.width, toplevel->saved.height);
 	}
@@ -1332,6 +1377,111 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 	}
 }
 
+/* See the ANIM_* definitions near the top of the file. */
+struct pokidee_anim {
+	struct wl_list link;
+	struct pokidee_toplevel *toplevel;
+	struct timespec start;
+	int from_x, from_y;
+	int to_x, to_y;
+	/* Set on the minimize slide: it hides the window when it arrives, which is
+	 * what makes the window disappear into the dock rather than blink out. */
+	bool hide_at_end;
+};
+
+static double anim_now_ms(struct timespec *start) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - start->tv_sec) * 1000.0 +
+		(now.tv_nsec - start->tv_nsec) / 1000000.0;
+}
+
+static void anim_remove(struct pokidee_anim *anim) {
+	wl_list_remove(&anim->link);
+	if (anim->toplevel != NULL) {
+		anim->toplevel->anim = NULL;
+	}
+	free(anim);
+}
+
+/* Cancel whatever slide this window has in flight. */
+static void anim_cancel(struct pokidee_toplevel *toplevel) {
+	if (toplevel->anim != NULL) {
+		anim_remove(toplevel->anim);
+	}
+}
+
+/* Slide `toplevel` from where it is now to (to_x, to_y). Replaces any animation
+ * already running for it. */
+static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
+		bool hide_at_end) {
+	anim_cancel(toplevel);
+
+	struct pokidee_anim *anim = calloc(1, sizeof(*anim));
+	if (anim == NULL) {
+		/* No animation is better than a window stuck at the wrong position. */
+		wlr_scene_node_set_position(&toplevel->scene_tree->node, to_x, to_y);
+		if (hide_at_end) {
+			wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+		}
+		return;
+	}
+	anim->toplevel = toplevel;
+	anim->from_x = toplevel->scene_tree->node.x;
+	anim->from_y = toplevel->scene_tree->node.y;
+	anim->to_x = to_x;
+	anim->to_y = to_y;
+	anim->hide_at_end = hide_at_end;
+	clock_gettime(CLOCK_MONOTONIC, &anim->start);
+	wl_list_insert(&toplevel->server->anims, &anim->link);
+	toplevel->anim = anim;
+	wl_event_source_timer_update(toplevel->server->anim_timer, ANIM_TICK_MS);
+}
+
+/* Advance every animation. Stops the timer once nothing is left to move, so an
+ * idle desktop has no timer running at all. */
+static int anim_tick(void *data) {
+	struct pokidee_server *server = data;
+	struct pokidee_anim *anim, *tmp;
+	int remaining = 0;
+
+	wl_list_for_each_safe(anim, tmp, &server->anims, link) {
+		struct pokidee_toplevel *toplevel = anim->toplevel;
+		double t = anim_now_ms(&anim->start) / ANIM_MS;
+		int x, y;
+
+		if (t >= 1.0) {
+			/* A window that slid away is put back where it started before it is
+			 * hidden, so a minimized window's scene node is always at its resting
+			 * position no matter how it got there — which is what lets the
+			 * restore slide simply park it below and come up. */
+			if (anim->hide_at_end) {
+				wlr_scene_node_set_position(&toplevel->scene_tree->node,
+					anim->from_x, anim->from_y);
+				wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+			} else {
+				wlr_scene_node_set_position(&toplevel->scene_tree->node,
+					anim->to_x, anim->to_y);
+			}
+			anim_remove(anim);
+			continue;
+		}
+
+		/* ease-out cubic: quick off the mark, settling gently. Written out as a
+		 * multiplication rather than pow() so this file needs no libm. */
+		double u = 1.0 - t;
+		double eased = 1.0 - u * u * u;
+		x = (int)(anim->from_x + (anim->to_x - anim->from_x) * eased);
+		y = (int)(anim->from_y + (anim->to_y - anim->from_y) * eased);
+		wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
+		remaining++;
+	}
+
+	wl_event_source_timer_update(server->anim_timer,
+		remaining > 0 ? ANIM_TICK_MS : 0);
+	return 0;
+}
+
 /* Minimize or restore a window. wlroots 0.20 has no set_minimized(), so hiding
  * the scene node is the whole of it — the client keeps its mapped surface and
  * is never told. Minimized windows stay on `toplevels`, which is what makes
@@ -1342,9 +1492,33 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 		return;
 	}
 	toplevel->minimized = minimized;
-	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, !minimized);
 	if (toplevel->handle != NULL) {
 		wlr_foreign_toplevel_handle_v1_set_minimized(toplevel->handle, minimized);
+	}
+
+	/* Minimizing slides the window down out of sight, restoring slides it back
+	 * up into place — the same distance, so the pair reads as one motion. A
+	 * minimized window is left disabled; only the slide that brings it back
+	 * turns it on again. */
+	struct wlr_scene_node *node = &toplevel->scene_tree->node;
+	if (minimized) {
+		anim_start(toplevel, node->x, node->y + ANIM_SLIDE_PX, true);
+	} else {
+		int rest_x = node->x, rest_y = node->y;
+		if (toplevel->anim != NULL && toplevel->anim->hide_at_end) {
+			/* Still on its way out — a restore can land inside those 150ms. The
+			 * outgoing slide remembers where the window belongs, and coming
+			 * back up from where it got to reads better than snapping down. */
+			rest_x = toplevel->anim->from_x;
+			rest_y = toplevel->anim->from_y;
+		} else {
+			/* Fully hidden: a minimized window sits at its resting position, so
+			 * it needs to be put back down before there is anywhere to rise
+			 * from. */
+			wlr_scene_node_set_position(node, rest_x, rest_y + ANIM_SLIDE_PX);
+		}
+		wlr_scene_node_set_enabled(node, true);
+		anim_start(toplevel, rest_x, rest_y, false);
 	}
 
 	/* A hidden window cannot hold the keyboard; hand it to something still
@@ -1801,6 +1975,10 @@ int main(int argc, char *argv[]) {
 	wlr_viewporter_create(server.wl_display);
 	wlr_fractional_scale_manager_v1_create(server.wl_display, 1);
 
+	wl_list_init(&server.anims);
+	server.anim_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display), anim_tick, &server);
+
 	/* Creates an output layout, which a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */
 	server.output_layout = wlr_output_layout_create(server.wl_display);
@@ -1947,6 +2125,10 @@ int main(int argc, char *argv[]) {
 	/* Once wl_display_run returns, we destroy all clients then shut down the
 	 * server. */
 	wl_display_destroy_clients(server.wl_display);
+
+	/* Every animation holds a toplevel pointer, and the clients that owned them
+	 * are gone; nothing may tick again. */
+	wl_event_source_remove(server.anim_timer);
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
