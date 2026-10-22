@@ -3,7 +3,7 @@
 사용자용 요약은 [README.md](README.md). 이 문서는 설계 결정, 구현 상세, 검증
 방법, 앞으로 할 일을 담는다.
 
-**최종 갱신: 2026-10-20**
+**최종 갱신: 2026-10-22**
 
 ## 왜 이걸 하는가
 
@@ -126,21 +126,25 @@ tinywl 0.20.2 포크. `compositor/src/pokidee.c`.
 | 독 밑줄 + 최소화 창 우선 복원 | ✅ | `16102bf`, `98612db` |
 | 종료 크래시 (리스너 누락) | ✅ | `f158d7d` |
 | 런처 layer-shell 누출 | ✅ | `55804e3` |
-| 애니메이션 | ⬜ | |
-| HiDPI / fractional | ⬜ | |
-| 멀티모니터 | ⬜ | |
+| 애니메이션 | ✅ | `39d866f` |
+| HiDPI / fractional | ✅ | `5092ede` |
+| 멀티모니터 | ✅ | `a8e47d9` |
 
-**남은 작업 상세:**
+**남은 작업:** M4 항목은 코드까지 끝났다. 아래 셋은 아직 **VM 화면 확인 전**이다
+(애니메이션은 슬라이드가 눈에 보이는지, HiDPI는 `wayland-info`에 두 global이
+뜨는지, 멀티모니터는 VM에 출력이 하나뿐이라 코드 리뷰로만 확인).
 
 - **애니메이션** — 서버 레벨 타이머 1개(`wl_event_loop_add_timer` +
-  `wl_event_source_timer_update(…, 16)`). 창 map 시 아래에서 올라오기,
+  `wl_event_source_timer_update(…, 16)`). 창 map 시 24px 아래에서 올라오기,
   최소화/복원 슬라이드, 최대화 토글 위치 보간(~150ms ease-out).
-  불확실: 타이머 콜백의 노드 변경만으로 프레임이 갱신되는지 — 안 되면
-  `wlr_scene_output_commit()` 명시 호출. **스크린샷 검증 불가 → 사용자 눈 필요**
+  **해결된 불확실성:** 타이머 콜백의 노드 변경만으로 프레임이 갱신된다 —
+  `output_frame`(pokidee.c:922)이 매 프레임 `wlr_scene_output_commit()`을
+  부르므로 명시 호출이 필요 없다
 - **HiDPI** — `wlr_viewporter_create()` + `wlr_fractional_scale_manager_v1_create()`.
   실제 배율 지정은 하지 않는다(출력이 저해상도라 scale=1이 정답)
 - **멀티모니터** — "첫 output" 하드코딩을 **커서가 있는 output** 기준으로 교체
-  (`toplevel_output()` 재사용). VM에 output이 1개뿐이라 **코드 리뷰로만 검증**
+  (`cursor_output()`, `toplevel_output()` 재사용). VM에 output이 1개뿐이라
+  **코드 리뷰로만 검증**
 
 ### M5 — macOS풍 디자인 ⬜
 셸 외형, 창 장식 외형, 애니메이션 곡선. 사용자가 원래 목표한 단계.
