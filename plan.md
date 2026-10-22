@@ -210,6 +210,4 @@ VM 파이어폭스 프로필 `user.js`에 `browser.tabs.inTitlebar=0` +
 - Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 추정**,
   크래시 두 건이 정리된 뒤에도 보이면 실제 렌더 문제로 조사
 - `push-logs.sh`가 꺼져 있는 `arch@100.118.148.101`을 가리킴 — 재지정 필요
-- 메인 repo를 GitHub(`git@github.com:aospforhuina/pokidee.git`)로 **아직 push 안 함**
-  (외부로 나가는 작업이라 확인 후 진행)
 - 상단바 메뉴는 자리표시 상태 — M5에서 실제 동작 붙임
