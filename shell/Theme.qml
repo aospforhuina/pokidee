@@ -52,10 +52,9 @@ QtObject {
 
     // ---- 아이콘 ----
     readonly property int iconRequestSize: 32 // 테마에서 받아올 픽셀 크기
-    readonly property int tilePressScale: 0.92
+    readonly property real tilePressScale: 0.92
 
     // ---- 애니메이션 ----
     readonly property int durationColor: 120
     readonly property int durationScale: 90
-    readonly property int durationHover: 120
 }
