@@ -22,11 +22,13 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
@@ -1982,6 +1984,16 @@ int main(int argc, char *argv[]) {
 	/* Creates an output layout, which a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */
 	server.output_layout = wlr_output_layout_create(server.wl_display);
+
+	/* Capture support: grim (and anything else that screenshots) asks for
+	 * screencopy to grab the framebuffer, and for xdg-output to enumerate
+	 * outputs and their logical geometry. Without the latter grim prints
+	 * "guessing the output layout" and guesses — right today with one output at
+	 * scale 1, wrong the moment either changes. This must come after the layout
+	 * exists, and neither manager needs a listener, so there is nothing to
+	 * remove at teardown. */
+	wlr_xdg_output_manager_v1_create(server.wl_display, server.output_layout);
+	wlr_screencopy_manager_v1_create(server.wl_display);
 
 	/* Configure a listener to be notified when new outputs are available on the
 	 * backend. */
