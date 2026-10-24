@@ -8,9 +8,14 @@
 // 사라진 원인). parent 없이 createObject(null)로 만들면 진짜 최상위 창이 된다.
 //
 // 프로퍼티에 담아두는 이유: parent가 null이면 GC 대상이라 참조가 필요하다.
+//
+// Theme도 같은 이유로 프로퍼티에 담고, Dock·TopBar에는 **초기 프로퍼티**로 넘긴다.
+// createObject의 두 번째 인자는 컴포넌트가 완성되기 전에 required 프로퍼티를
+// 채우므로, 각 파일이 `required property QtObject theme`로 선언할 수 있다.
 import QtQuick
 
 QtObject {
-    property var dock: Qt.createComponent("Dock.qml").createObject(null)
-    property var topBar: Qt.createComponent("TopBar.qml").createObject(null)
+    property var theme: Qt.createComponent("Theme.qml").createObject(null)
+    property var dock: Qt.createComponent("Dock.qml").createObject(null, { theme: theme })
+    property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme })
 }

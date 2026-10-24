@@ -9,11 +9,15 @@ pragma ComponentBehavior: Bound
 // Launchers sit on one row. An app that has a window gets a short underline under
 // its icon, like a taskbar: click it to bring that window back (or forward, if it
 // is already visible), or to launch the app when it has no window at all.
+//
+// 색·크기는 Theme에 있다 (main.qml이 초기 프로퍼티로 주입).
 import QtQuick
 import org.kde.layershell as LayerShell
 
 Window {
     id: root
+
+    required property QtObject theme
 
     // Attach this window to the compositor as a bottom layer surface.
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
@@ -28,16 +32,14 @@ Window {
     flags: Qt.FramelessWindowHint
     color: "transparent"
 
-    readonly property int iconSize: 48
-    readonly property int gap: 10
-    readonly property int pad: 10
-    readonly property int bottomInset: 8 // visual gap under the dock
     // Everything from the screen's bottom edge up to the bar's top edge,
     // including the transparent inset below the bar.
-    readonly property int reservedHeight: iconSize + 2 * pad + bottomInset
+    readonly property int reservedHeight:
+        root.theme.iconSize + 2 * root.theme.dockPad + root.theme.dockBottomInset
 
     readonly property int launcherWidth:
-        apps.count * iconSize + Math.max(0, apps.count - 1) * gap
+        apps.count * root.theme.iconSize
+        + Math.max(0, apps.count - 1) * root.theme.dockGap
 
     // What each icon launches, and which window belongs to it. appId is the key
     // into the shell's window list (main.cpp). The editor runs kate rather than
@@ -54,20 +56,20 @@ Window {
         ListElement { name: "Firefox"; command: "firefox"; appId: "firefox"; iconName: "firefox" }
     }
 
-    width: 2 * pad + launcherWidth
+    width: 2 * root.theme.dockPad + launcherWidth
     height: reservedHeight
 
     Rectangle {
         anchors.fill: parent
-        anchors.bottomMargin: root.bottomInset
-        radius: 18
-        color: "#cc1c1c1e"
-        border.color: "#33ffffff"
+        anchors.bottomMargin: root.theme.dockBottomInset
+        radius: root.theme.dockRadius
+        color: root.theme.surface
+        border.color: root.theme.surfaceBorder
         border.width: 1
 
         Row {
             anchors.centerIn: parent
-            spacing: root.gap
+            spacing: root.theme.dockGap
 
             Repeater {
                 model: apps
@@ -84,18 +86,18 @@ Window {
                     readonly property bool running:
                         windows.runningApps.indexOf(icon.appId) >= 0
 
-                    width: root.iconSize
-                    height: root.iconSize
-                    radius: 12
-                    color: tap.pressed ? "#4a4a4c"
-                         : hovered.hovered ? "#3a3a3c" : "#2c2c2e"
-                    scale: tap.pressed ? 0.92 : 1.0
+                    width: root.theme.iconSize
+                    height: root.theme.iconSize
+                    radius: root.theme.tileRadius
+                    color: tap.pressed ? root.theme.tilePressed
+                         : hovered.hovered ? root.theme.tileHover : root.theme.tile
+                    scale: tap.pressed ? root.theme.tilePressScale : 1.0
 
                     Behavior on color {
-                        ColorAnimation { duration: 120 }
+                        ColorAnimation { duration: root.theme.durationColor }
                     }
                     Behavior on scale {
-                        NumberAnimation { duration: 90 }
+                        NumberAnimation { duration: root.theme.durationScale }
                     }
 
                     HoverHandler { id: hovered }
@@ -120,8 +122,8 @@ Window {
                         anchors.centerIn: parent
                         source: icon.iconName.length > 0
                             ? "image://icon/" + icon.iconName : ""
-                        sourceSize.width: 32
-                        sourceSize.height: 32
+                        sourceSize.width: root.theme.iconRequestSize
+                        sourceSize.height: root.theme.iconRequestSize
                         smooth: true
                     }
 
@@ -129,19 +131,19 @@ Window {
                         anchors.centerIn: parent
                         visible: appIcon.status !== Image.Ready
                         text: icon.name.charAt(0)
-                        color: "#f2f2f7"
-                        font.pixelSize: 20
+                        color: root.theme.textPrimary
+                        font.pixelSize: root.theme.fontSizeIcon
                     }
 
                     // The taskbar-style underline for a running app.
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 4
-                        width: 16
-                        height: 3
-                        radius: 1.5
-                        color: "#f2f2f7"
+                        anchors.bottomMargin: root.theme.underlineMargin
+                        width: root.theme.underlineWidth
+                        height: root.theme.underlineHeight
+                        radius: root.theme.underlineRadius
+                        color: root.theme.textPrimary
                         visible: icon.running
                     }
                 }
