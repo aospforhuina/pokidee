@@ -164,8 +164,9 @@ struct pokidee_popup {
 };
 
 /* Server-side decoration metrics, in logical pixels. The bar height matches the
- * shell's top bar (shell/TopBar.qml) so the two line up visually. */
-#define TITLEBAR_H 28
+ * shell's top bar height token (shell/Theme.qml theme.barHeight) so the two line
+ * up visually. 22 is what macOS Mojave measures at 1x; change both together. */
+#define TITLEBAR_H 22
 #define TITLEBAR_BTN 12
 #define TITLEBAR_BTN_GAP 8
 #define TITLEBAR_BTN_MARGIN 10
