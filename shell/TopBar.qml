@@ -30,18 +30,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: root.theme.surface
-
-        // 아래쪽 1px 구분선.
-        Rectangle {
-            anchors {
-                left: parent.left
-                right: parent.right
-                bottom: parent.bottom
-            }
-            height: 1
-            color: root.theme.surfaceBorder
-        }
+        color: root.theme.barSurface
 
         // 왼쪽: 앱 이름 + 메뉴 자리.
         Row {
@@ -65,7 +54,7 @@ Window {
                 delegate: Text {
                     required property string modelData
                     text: modelData
-                    color: root.theme.textSecondary
+                    color: root.theme.textPrimary
                     font.pixelSize: root.theme.fontSize
                 }
             }
@@ -84,7 +73,7 @@ Window {
                 delegate: Text {
                     required property string modelData
                     text: modelData
-                    color: root.theme.textSecondary
+                    color: root.theme.textPrimary
                     font.pixelSize: root.theme.fontSize
                 }
             }
