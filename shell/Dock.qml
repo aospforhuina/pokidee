@@ -8,7 +8,13 @@ pragma ComponentBehavior: Bound
 //
 // Launchers sit on one row. An app that has a window gets a small dot under its
 // icon, like macOS: click it to bring that window back (or forward, if it is
-// already visible), or to launch the app when it has no window at all.
+// already visible), or to launch the app when it has no window at all. Hovering
+// an icon shows the app's name in a bubble above the dock.
+//
+// The bubble needs room above the dock, so the surface is taller than the dock
+// itself. Everything above the dock is `mask`ed out of the input region — a
+// layer surface takes input over its whole rectangle, so without that the strip
+// above the dock would swallow clicks meant for windows underneath.
 //
 // 색·크기는 Theme에 있다 (main.qml이 초기 프로퍼티로 주입).
 import QtQuick
@@ -32,9 +38,21 @@ Window {
     flags: Qt.FramelessWindowHint
     color: "transparent"
 
+    // 라벨 띠를 입력 영역에서 뺀다 — 표면은 거기까지 그리지만 입력은 독 부분만
+    // 받는다. QML에는 QRegion이 없어서 창을 C++로 넘긴다 (main.cpp의 WindowMask).
+    Component.onCompleted: windowMask.setRect(root, 0, root.labelArea,
+        root.width, root.reservedHeight)
+
     // 독이 차지하는 높이. 위아래 여백이 같고, 아래는 화면 바닥에 바로 붙는다
     // (Mojave 실측: 독 바닥과 화면 바닥 사이에 틈이 없다).
     readonly property int reservedHeight: root.theme.iconSize + 2 * root.theme.dockPad
+
+    // 독 위에 라벨이 뜨는 만큼의 높이. 표면은 [라벨 영역][독] 두 칸이다.
+    readonly property int labelArea: root.theme.labelGap + root.theme.labelHeight
+
+    // 화면에서 표면이 차지하는 전체 높이. 창 배치에 쓰는 exclusionZone은 독
+    // 높이(reservedHeight)뿐이다 — 라벨 영역까지 비우면 창이 33px 더 뜬다.
+    readonly property int surfaceHeight: labelArea + reservedHeight
 
     readonly property int launcherWidth:
         apps.count * root.theme.iconSize
@@ -56,13 +74,14 @@ Window {
     }
 
     width: 2 * root.theme.dockPad + launcherWidth
-    height: reservedHeight
+    height: surfaceHeight
 
     // 독 바탕. 아래 모서리는 화면 밖으로 밀어 잘리게 한다 — Mojave 독은 위 모서리만
     // 둥글고 아래는 각진 채 화면 바닥에 붙기 때문이다 (실측).
     Rectangle {
         id: slab
         anchors.fill: parent
+        anchors.topMargin: root.labelArea
         anchors.bottomMargin: -root.theme.dockRadius
         radius: root.theme.dockRadius
         color: root.theme.dockSurface
@@ -82,10 +101,11 @@ Window {
         }
     }
 
+    // 화면 바닥에 붙인다 — 위쪽 라벨 영역의 높이가 바뀌어도 아이콘 위치가
+    // 흔들리지 않는다.
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: root.theme.dockPad
+        anchors.bottom: parent.bottom
         spacing: root.theme.dockGap
 
         Repeater {
@@ -107,6 +127,8 @@ Window {
 
                 width: root.theme.iconSize
                 height: root.theme.iconSize + root.theme.dockPad
+
+                HoverHandler { id: hovered }
 
                 TapHandler {
                     id: tap
@@ -157,6 +179,34 @@ Window {
                     radius: root.theme.dotSize / 2
                     color: root.theme.dot
                     visible: icon.running
+                }
+
+                // The app's name, floating above the dock while the pointer is on
+                // the icon. Anchored to the icon's top edge, so the gap is
+                // measured from the dock's top edge and has to step over the
+                // icon's own top padding (dockPad) as well.
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.top
+                    anchors.bottomMargin: root.theme.dockPad + root.theme.labelGap
+                    width: labelText.width + 2 * root.theme.labelPadH
+                    height: root.theme.labelHeight
+                    radius: root.theme.labelRadius
+                    color: root.theme.labelSurface
+                    opacity: hovered.hovered ? 1 : 0
+                    visible: opacity > 0
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: root.theme.durationFade }
+                    }
+
+                    Text {
+                        id: labelText
+                        anchors.centerIn: parent
+                        text: icon.name
+                        color: root.theme.textPrimary
+                        font.pixelSize: root.theme.labelFontSize
+                    }
                 }
             }
         }

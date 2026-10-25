@@ -44,7 +44,20 @@ QtObject {
     readonly property int dotSize: 4
     readonly property int dotMargin: 3 // 독 바닥에서 점 아래까지
 
+    // ---- 호버 라벨 (앱 이름) ----
+    // ⚠️ 아래 라벨 값들은 실측이 아니다. 레퍼런스 스크린샷에 라벨이 찍혀 있지
+    // 않다 — VM이 확대와 라벨을 꺼둔 상태로 찍혔다. Mojave와 다를 수 있다.
+    readonly property color labelSurface: "#2a2a2a"
+    readonly property int labelHeight: 25
+    readonly property int labelPadH: 9
+    readonly property int labelRadius: 5
+    readonly property int labelFontSize: 12
+    readonly property int labelGap: 8 // 독 위 모서리부터 풍선 아래까지
+
     // ---- 글자 ----
     readonly property int fontSize: 13
     readonly property int fontSizeIcon: 20 // 아이콘이 없을 때의 글자 폴백
+
+    // ---- 애니메이션 ----
+    readonly property int durationFade: 120
 }

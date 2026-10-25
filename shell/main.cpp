@@ -1,7 +1,8 @@
 // Pokidee 셸 진입점.
 //
-// QML에는 없는 두 가지만 C++이 맡는다: 앱 실행(QProcess)과 창 목록(Wayland).
-// 그리는 건 전부 main.qml이 한다 (Qt Quick Controls 같은 스톡 위젯 없음).
+// QML에는 없는 세 가지만 C++이 맡는다: 앱 실행(QProcess), 창 목록(Wayland),
+// 창의 입력 영역(QRegion). 그리는 건 전부 main.qml이 한다
+// (Qt Quick Controls 같은 스톡 위젯 없음).
 #include <QGuiApplication>
 #include <QIcon>
 #include <QList>
@@ -11,6 +12,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickImageProvider>
+#include <QQuickWindow>
+#include <QRegion>
 #include <QSocketNotifier>
 #include <QString>
 #include <QStringList>
@@ -40,6 +43,32 @@ public:
 		// Must be the instance overload: the static startDetached(program, args)
 		// builds its own QProcess and would drop the environment above.
 		process.startDetached(nullptr);
+	}
+};
+
+// 창의 입력 영역을 좁힌다.
+//
+// layer surface는 자기 사각형 **전체**로 입력을 받는다. 독은 라벨이 뜰 자리 때문에
+// 실제 독보다 위쪽이 넓은데, 그 띠를 입력에서 빼지 않으면 독 위 33px이 아래 창의
+// 클릭을 삼킨다. QML에는 QRegion을 만들 수단이 없어서(이 Qt 빌드에는 Region 값
+// 타입이 없다) 이 한 가지만 C++이 맡는다.
+//
+// Wayland에서는 wl_surface.set_input_region으로 나가고, 컴포지터가 히트 테스트에
+// 그걸 존중한다 (wlr_scene_buffer.point_accepts_input).
+class WindowMask : public QObject {
+	Q_OBJECT
+public:
+	using QObject::QObject;
+
+	// 창의 입력 영역을 지정한 사각형으로 좁힌다. 좌표는 창 기준이다.
+	Q_INVOKABLE void setRect(QQuickWindow *window, int x, int y, int width, int height) {
+		if (window == nullptr) {
+			return;
+		}
+		// 플랫폼 창이 없으면 setMask는 조용히 무시된다. create()는 이미 있으면
+		// 아무것도 하지 않는다.
+		window->create();
+		window->setMask(QRegion(x, y, width, height));
 	}
 };
 
@@ -387,12 +416,14 @@ int main(int argc, char *argv[]) {
 
 	Launcher launcher;
 	WindowList windows;
+	WindowMask windowMask;
 
 	QQmlApplicationEngine engine;
 	// 엔진이 프로바이더를 가져간다 (수명 관리 포함).
 	engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
 	engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
 	engine.rootContext()->setContextProperty(QStringLiteral("windows"), &windows);
+	engine.rootContext()->setContextProperty(QStringLiteral("windowMask"), &windowMask);
 
 	const QString qmlPath = argc > 1
 		? QString::fromLocal8Bit(argv[1])
