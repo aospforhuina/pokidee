@@ -16,6 +16,7 @@ import QtQuick
 
 QtObject {
     property var theme: Qt.createComponent("Theme.qml").createObject(null)
+    property var background: Qt.createComponent("Background.qml").createObject(null, { theme: theme })
     property var dock: Qt.createComponent("Dock.qml").createObject(null, { theme: theme })
     property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme })
 }

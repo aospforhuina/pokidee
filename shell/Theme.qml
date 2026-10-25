@@ -17,6 +17,12 @@
 import QtQuick
 
 QtObject {
+    // ---- 배경 ----
+    // 셸에 들어 있는 Mojave 배경화면을 1920x1080으로 줄여 둔 것 (원본
+    // 5120x2880은 refs/mojave/screenshots에 있다). 화면 크기와 같아서 그릴 때
+    // 축소가 일어나지 않는다.
+    readonly property url wallpaper: "assets/mojave-wallpaper.jpg"
+
     // ---- 색 ----
     // 메뉴바와 독은 서로 다른 회색이다 (실측).
     readonly property color barSurface: "#252525"  // 메뉴바 배경
