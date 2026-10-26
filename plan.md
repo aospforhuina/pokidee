@@ -146,8 +146,40 @@ tinywl 0.20.2 포크. `compositor/src/pokidee.c`.
   (`cursor_output()`, `toplevel_output()` 재사용). VM에 output이 1개뿐이라
   **코드 리뷰로만 검증**
 
-### M5 — macOS풍 디자인 ⬜
-셸 외형, 창 장식 외형, 애니메이션 곡선. 사용자가 원래 목표한 단계.
+### M5 — macOS풍 디자인 🔶 (1차 완료)
+
+레퍼런스는 **Mojave** (사용자가 Mac VM을 깔고 HiDPI를 끈 상태로 스크린샷 제공,
+`refs/mojave/screenshots`). 값은 추측이 아니라 그 스크린샷의 픽셀 실측이다.
+적용한 값은 전부 `shell/Theme.qml` 한 파일에 모여 있다.
+
+| 항목 | 전 | 후 (실측) | 커밋 |
+|---|---|---|---|
+| 메뉴바 높이 | 28 | **22** | `4f87866` |
+| 메뉴바 배경 / 글자 | `#cc1c1c1e` / `#d0d0d5` | **`#252525` / `#ffffff`** | `4f87866` |
+| 메뉴바 여백 / 간격 | 14 / 18 | **21 / 20** | `4f87866` |
+| 메뉴바 아래 구분선 | 있음 | **없음** | `4f87866` |
+| 독 배경 / 테두리 | `#cc1c1c1e` / 사방 1px | **`#0f0f0f` / 위 1px `#b6b6b6`** | `4f87866` |
+| 독 반경 / 바닥 여백 | 18 사방 / 8 | **6 위만 / 0** | `4f87866` |
+| 아이콘 / 간격 | 32 (48 타일) / 10 | **56 (타일 없음) / 12** | `4f87866` |
+| 실행 표시 | 흰 막대 16x3 | **4px 점 `#8b8b8b`** | `4f87866` |
+| 컴포지터 타이틀바 | 28 | **22** (메뉴바와 정렬) | `bbd49b4` |
+| 호버 라벨 | 없음 | **독 위 8px 앱 이름 풍선** | `f24d1d0` |
+| 배경화면 | 없음 (검정) | **Mojave 배경 layer surface** | `a1a3d1e` |
+
+**검증:** 캡처 PNG 픽셀 실측으로 확인 (메뉴바 22px, 독 `x 818..1101 / y 1000..1079`,
+위 모서리만 둥금, 점 4px가 바닥에서 3px, 라벨이 독 위 8px).
+
+**남은 것 (2차):**
+
+- **독 유리 재질** — Mojave 독은 뒤 배경화면을 흐린다. 이 VM은 GPU가 없어
+  `QT_QUICK_BACKEND=software`라 `ShaderEffect`·`MultiEffect`가 **조용히 무시된다**.
+  반투명으로 두면 뒤가 비치기만 하고 유리처럼 보이지 않으므로 실기에서만 가능.
+  배경화면이 생겨서 이 격차가 이제 눈에 보인다 — 사용자가 "독 디자인이 그렇긴 하다"고 한 지점
+- **파이어폭스 창 버튼** — 아래 함정 #6·#9 참고. 프로토콜로는 불가능하고 GTK 설정 +
+  macOS풍 GTK 테마가 필요 (VM에 테마가 `Default`/`Emacs`뿐)
+- 아이콘 그림자·반사, 독 여백 미세 조정
+- 상단바 메뉴는 아직 자리표시자
+- 폰트 — 사용자가 macOS 비슷한 폰트 파일을 주면 `Theme.qml`의 `font.family` 한 줄
 
 ## 겪은 함정 (다시 빠지지 않게)
 
@@ -186,9 +218,37 @@ Assertion `wl_list_empty(&manager->events.new_toplevel_decoration.listener_list)
 
 ### 6. 파이어폭스는 xdg-decoration 객체를 아예 만들지 않는다
 VM 로그에 0건 (실측). 따라서 컴포지터 정책으로 장식을 붙일 수 없다. 대신
-VM 파이어폭스 프로필 `user.js`에 `browser.tabs.inTitlebar=0` +
-`gsettings set org.gnome.desktop.wm.preferences button-layout ":minimize,maximize,close"`
+VM 파이어폭스 프로필 `user.js`에 `browser.tabs.inTitlebar=0`
 (GTK 기본값이 `appmenu:close`라 X 버튼만 나온다).
+
+### 9. `button-layout`은 콜론 **뒤**가 오른쪽이다 (macOS와 반대)
+`gsettings … button-layout` 문자열은 **콜론 앞이 창의 왼쪽 모서리, 뒤가 오른쪽**이다
+(스키마 설명 실측: "the colon separates the left corner of the window from the right
+corner"). 그래서 macOS처럼 버튼을 왼쪽에 놓으려면 콜론이 **뒤로** 가야 한다:
+
+```
+gsettings set org.gnome.desktop.wm.preferences button-layout "minimize,maximize,close:"
+```
+
+2026-10-25까지 `':minimize,maximize,close'`로 적혀 있었고, 그래서 파이어폭스 버튼이
+**오른쪽**에 있었다. 순서만 바꾼다 — 버튼이 나오게 하는 것과 위치는 별개다.
+
+⚠️ **버튼이 왼쪽으로 가도 macOS처럼 되지는 않는다.** Mojave의 트래픽 라이트는
+**색 원**인데 GTK `Default` 테마는 회색 기호를 그린다. 색 원은 GTK 테마가 정하는
+것이라 macOS풍 테마(WhiteSur 등)가 필요하다. VM에는 `Default`/`Emacs`뿐이다.
+
+### 10. 씬 트리 형제는 만든 순서대로 그려진다
+`toplevel_tree`를 먼저, `layer_tree`를 나중에 만들어서 **모든 layer surface가 창보다
+위**에 있었다. 배경 layer surface(불투명·전체 화면)를 넣자 창이 통째로 사라졌다 —
+창은 정상이었고 배경이 덮은 것이었다. 레이어마다 트리를 나눠야 한다:
+
+```
+background → toplevel → bottom → top → overlay  (만든 순서 = 그리는 순서)
+```
+
+`current.layer`는 `new_surface`를 방출하기 **전에** 설정되므로 배경 surface를 만드는
+순간 올바른 트리를 고를 수 있다. M2부터 있던 잠재 버그이기도 하다 — 트리가 하나뿐이라
+네 레이어가 같은 트리 안에서 씬 순서로 섞여 있었다 (`f5ba310`).
 
 ### 7. `wl_list_insert`는 맨 앞에 넣는다
 `focus_toplevel`이 창을 리스트 맨 앞으로 옮기므로 `toplevels.prev`가 가장
@@ -205,12 +265,43 @@ VM 파이어폭스 프로필 `user.js`에 `browser.tabs.inTitlebar=0` +
 - **아이콘** — headless에서 `ICON [foot] status=1 32x32` (로드 성공),
   `ICON [kate] status=3 0x0` (테마에 없어 Error → 글자 폴백)
 
+### 11. `run.sh`는 pull에 실패해도 조용히 옛 코드를 빌드한다
+`git -C "$ROOT" pull --ff-only || echo "pull 실패 — 로컬 코드로 계속"` — 그래서
+pull이 거부돼도 빌드가 진행되고, **화면에는 아무 표시가 없다.** 2026-10-26에 이걸로
+두 번 헛짚었다: 커밋이 반영된 줄 알고 캡처를 두 번 봤는데 둘 다 옛 바이너리였다.
+
+pull이 가장 흔히 거부되는 이유는 **작업 트리의 untracked 파일이 merge에 덮일 때**다:
+
+```
+error: The following untracked working tree files would be overwritten by merge:
+	shell/Background.qml
+	shell/assets/mojave-wallpaper.jpg
+```
+
+(scp로 파일을 밀어 넣어 두면 이렇게 된다. 앞으로는 커밋 → VM에서 pull만 쓴다.)
+확인은 pull 출력의 `d8a5196..f5ba310`이나 `git log --oneline -1`로 한다.
+
+**고칠 것:** pull 실패 시 `exit 1`로 멈추게 바꾼다. 조용한 폴백은 "코드가 반영
+안 된 것 같다"로 나타나 함정 #3과 증상이 같다.
+
+### 12. 작업 트리에서 파일이 사라지면 화면이 검게 나온다
+`shell/Background.qml`과 `shell/assets/`가 `git status`에 ` D`(삭제)로 남아
+배경 layer surface를 만들 QML이 없어졌고, 화면이 검은색으로 돌아갔다. git은 여전히
+추적 중이라 `git restore <경로>` 한 줄이면 복구된다. 증상이 "렌더가 깨졌다"처럼
+보여도 **먼저 `git status`를 본다.**
+
 ## 열려 있는 항목
 
 - Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 추정**,
   크래시 두 건이 정리된 뒤에도 보이면 실제 렌더 문제로 조사
 - `push-logs.sh`가 꺼져 있는 `arch@100.118.148.101`을 가리킴 — 재지정 필요
 - 상단바 메뉴는 자리표시 상태 — M5에서 실제 동작 붙임
+- `run.sh`가 pull 실패를 삼킨다 — 함정 #11, `exit 1`로 고칠 것
+- Dock 아이콘 호버 라벨의 색·크기는 **실측이 아니다** — 레퍼런스 스크린샷에 라벨이
+  찍혀 있지 않다(VM이 확대·라벨을 꺼둔 상태로 찍혔다). `Theme.qml`에 그렇게 적어 뒀다
+- 최대화한 창이 독 위에서 멈추는지, `Alt+F9`/`Alt+F10`/`Alt+F2`가 도는지,
+  컴포지터 타이틀바 22px이 메뉴바와 이어지는지 — **아직 화면 확인 전** (firefox만
+  띄워 봐서 컴포지터 장식이 나오지 않았다. foot/kate로 확인해야 한다)
 
 ## 나중에 할 것 (권고, 사용자 요청 2026-10-22)
 
