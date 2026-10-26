@@ -12,8 +12,9 @@
 //
 // 반투명을 안 쓰는 이유: Mojave의 메뉴바와 독은 뒤를 흐리는 유리 재질인데, 이 VM은
 // GPU가 없어 QT_QUICK_BACKEND=software로 그린다 (ShaderEffect·MultiEffect가 조용히
-// 무시된다). 게다가 컴포지터에 배경 surface가 없어 반투명은 검정 위에 깔릴 뿐이다.
-// 실측값 자체도 #252525 / #0f0f0f로 거의 불투명이라 잃는 것이 적다.
+// 무시된다). 배경화면은 이제 Background.qml이 깔지만 흐림은 여전히 안 되므로,
+// 반투명으로 두면 뒤가 비치기만 하고 유리처럼 보이지는 않는다. 실측값 자체도
+// #252525 / #0f0f0f로 거의 불투명이라 잃는 것이 적다.
 import QtQuick
 
 QtObject {
