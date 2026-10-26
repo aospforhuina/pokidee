@@ -48,7 +48,10 @@ struct pokidee_server {
 	struct wlr_scene *scene;
 	struct wlr_scene_output_layout *scene_layout;
 	struct wlr_scene_tree *toplevel_tree;
-	struct wlr_scene_tree *layer_tree;
+	/* One tree per layer-shell layer, indexed by enum wlr_layer_shell_v1_layer.
+	 * They are siblings created bottom-up, so scene order — and therefore
+	 * rendering order — follows the protocol's layer order. */
+	struct wlr_scene_tree *layer_trees[4];
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
@@ -1884,8 +1887,11 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 		calloc(1, sizeof(*layer_surface));
 	layer_surface->server = server;
 	layer_surface->layer_surface = wlr_layer_surface;
+	/* current.layer is already set when new_surface is emitted, so the surface
+	 * can go straight into its own layer's tree. */
 	layer_surface->scene = wlr_scene_layer_surface_v1_create(
-		server->layer_tree, wlr_layer_surface);
+		server->layer_trees[wlr_layer_surface->current.layer],
+		wlr_layer_surface);
 	wlr_layer_surface->data = layer_surface;
 	wl_list_insert(&server->layer_surfaces, &layer_surface->link);
 
@@ -2011,11 +2017,21 @@ int main(int argc, char *argv[]) {
 	server.scene = wlr_scene_create();
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 
-	/* Application windows and layer-shell surfaces (top bar, dock, background)
-	 * live in separate trees; the layer tree is created second so it renders
-	 * on top of windows. */
+	/* Application windows sit between the background and the panels. Each
+	 * layer-shell layer gets its own tree: the background layer renders below
+	 * windows (otherwise a full-screen wallpaper hides every window), while
+	 * bottom/top/overlay render above them. Sibling trees render in creation
+	 * order, so creating them bottom-up in protocol layer order gives the
+	 * right stacking. */
+	server.layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] =
+		wlr_scene_tree_create(&server.scene->tree);
 	server.toplevel_tree = wlr_scene_tree_create(&server.scene->tree);
-	server.layer_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] =
+		wlr_scene_tree_create(&server.scene->tree);
+	server.layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_TOP] =
+		wlr_scene_tree_create(&server.scene->tree);
+	server.layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] =
+		wlr_scene_tree_create(&server.scene->tree);
 
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
