@@ -42,6 +42,7 @@ Window {
             Text {
                 text: "Pokidee"
                 color: root.theme.textPrimary
+                font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSize
                 font.bold: true
             }
@@ -55,6 +56,7 @@ Window {
                     required property string modelData
                     text: modelData
                     color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
                     font.pixelSize: root.theme.fontSize
                 }
             }
@@ -74,6 +76,7 @@ Window {
                     required property string modelData
                     text: modelData
                     color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
                     font.pixelSize: root.theme.fontSize
                 }
             }
@@ -81,6 +84,7 @@ Window {
             Text {
                 id: clock
                 color: root.theme.textPrimary
+                font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSize
 
                 function refresh() {

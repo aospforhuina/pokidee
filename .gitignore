@@ -7,3 +7,9 @@ shell/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 shell/wlr-foreign-toplevel-management-unstable-v1-protocol.c
 *.o
 lastnight.txt
+
+# Pretendard 웨이트 중 셸이 쓰는 둘(Regular·Bold)만 저장소에 둔다.
+# 나머지는 14MB 중 11MB라 저장소를 쓸데없이 키운다 (fonts/README.md 참고).
+fonts/*.otf
+!fonts/Pretendard-Regular.otf
+!fonts/Pretendard-Bold.otf

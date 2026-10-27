@@ -62,6 +62,15 @@ QtObject {
     readonly property int labelGap: 8 // 독 위 모서리부터 풍선 아래까지
 
     // ---- 글자 ----
+    // 셸 텍스트는 전부 이 패밀리로 그린다 (TopBar·Dock의 모든 Text).
+    //
+    // 폰트 파일은 저장소의 fonts/에 있고 **설치해야** 쓸 수 있다 —
+    // ~/.local/share/fonts/에 복사하고 `fc-cache -f`. Pretendard 9개 웨이트가
+    // 한 패밀리("Pretendard")라 Regular/Bold가 저절로 골라진다.
+    //
+    // 왜 지정하는가: 지정하지 않으면 Qt가 DejaVu Sans를 고르는데, macOS 룩에서
+    // 폰트가 가장 큰 격차다 (실측: VM의 기본 sans-serif가 DejaVu Sans).
+    readonly property string fontFamily: "Pretendard"
     readonly property int fontSize: 13
     readonly property int fontSizeIcon: 20 // 아이콘이 없을 때의 글자 폴백
 

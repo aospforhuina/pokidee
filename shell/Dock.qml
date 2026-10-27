@@ -166,6 +166,7 @@ Window {
                     visible: appIcon.status !== Image.Ready
                     text: icon.name.charAt(0)
                     color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
                     font.pixelSize: root.theme.fontSizeIcon
                 }
 
@@ -205,6 +206,7 @@ Window {
                         anchors.centerIn: parent
                         text: icon.name
                         color: root.theme.textPrimary
+                        font.family: root.theme.fontFamily
                         font.pixelSize: root.theme.labelFontSize
                     }
                 }
