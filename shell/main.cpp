@@ -422,14 +422,24 @@ int main(int argc, char *argv[]) {
 	//
 	// 셸 실행 파일 옆의 fonts/를 본다. 실행 파일이 저장소 밖에 있으면(설치본)
 	// 경로가 없어 그냥 넘어가고, 그때는 시스템에 설치된 폰트를 쓴다.
+	//
+	// 여러 파일을 한 번에 등록하는 API는 Qt 6.12에 없다(addApplicationFontsFromDir는
+	// 6.8에서 들어왔다가 빠졌다) — 직접 순회한다.
 	{
-		const QString fontsDir = QCoreApplication::applicationDirPath()
-			+ QStringLiteral("/../fonts");
-		if (QDir(fontsDir).exists()) {
-			QFontDatabase::addApplicationFontsFromDir(fontsDir);
-		} else {
-			qInfo("pokidee-shell: %s 없음 — 시스템 폰트로 그린다",
-				qPrintable(fontsDir));
+		const QDir fontsDir(QCoreApplication::applicationDirPath()
+			+ QStringLiteral("/../fonts"));
+		const QStringList files = fontsDir.exists()
+			? fontsDir.entryList({QStringLiteral("*.otf"), QStringLiteral("*.ttf")},
+				QDir::Files)
+			: QStringList();
+		for (const QString &file : files) {
+			QFontDatabase::addApplicationFont(fontsDir.filePath(file));
+		}
+		// 폰트를 못 찾으면 셸은 조용히 DejaVu Sans로 그린다. 눈으로는 "폰트가
+		// 이상하다"로만 보이므로 여기서 알린다.
+		if (files.isEmpty()) {
+			qInfo("pokidee-shell: %s 에 폰트 없음 — 시스템 폰트로 그린다",
+				qPrintable(fontsDir.absolutePath()));
 		}
 	}
 
