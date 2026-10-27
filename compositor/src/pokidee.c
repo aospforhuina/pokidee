@@ -33,6 +33,8 @@
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "appmenu-server-protocol.h"
+
 /* For brevity's sake, struct members are annotated where they are used. */
 enum pokidee_cursor_mode {
 	POKIDEE_CURSOR_PASSTHROUGH,
@@ -158,12 +160,33 @@ struct pokidee_toplevel {
 	struct wl_listener foreign_close;
 	struct wl_listener set_title;
 	struct wl_listener set_app_id;
+	/* Where this window's menu lives on the session bus, if the client has told
+	 * us. NULL until set_address arrives. Owned by the compositor. */
+	struct pokidee_appmenu *appmenu;
 };
 
 struct pokidee_popup {
 	struct wlr_xdg_popup *xdg_popup;
 	struct wl_listener commit;
 	struct wl_listener destroy;
+};
+
+/* One per window the client told us about over the appmenu protocol. Held on the
+ * toplevel because the address only means anything paired with a window: the
+ * shell asks "what are the menus of the window in front", not "who is on D-Bus".
+ *
+ * `service`/`path` stay empty between create() and set_address() — the client
+ * creates the object first and names the address second, and may never name one
+ * at all (Firefox does this while its menu is still being built). */
+struct pokidee_appmenu {
+	struct wl_resource *resource;
+	struct pokidee_toplevel *toplevel;
+	/* The surface we were created for. Kept only to know whether this object is
+	 * still about this toplevel — see appmenu_surface_destroy. */
+	struct wlr_surface *surface;
+	char *service;
+	char *path;
+	struct wl_listener surface_destroy;
 };
 
 /* Server-side decoration metrics, in logical pixels. The bar height matches the
@@ -1908,6 +1931,140 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 	wl_signal_add(&wlr_layer_surface->events.destroy, &layer_surface->destroy);
 }
 
+/* 앱이 자기 창의 메뉴가 어느 D-Bus 객체에 있는지 알려주는 통로 (KDE appmenu).
+ *
+ * Wayland에는 이걸 알려주는 표준 프로토콜이 없다. KWin만 구현해 둔 것을 Pokidee가
+ * 따라 구현한다 — 컴포지터라서 surface를 창과 짝지을 수 있기 때문에 가능하다.
+ *
+ * 방향에 주의: 앱이 자기 주소를 **알려주는** 것이지 우리가 물어보는 게 아니다.
+ * 프로토콜에 이벤트가 하나도 없어서 받은 주소를 셸에 밀어줄 길이 없다 —
+ * 그건 pokidee-appmenu 프로토콜이 맡는다. */
+
+static struct pokidee_toplevel *toplevel_for_surface(struct pokidee_server *server,
+		struct wlr_surface *surface) {
+	/* The surface handed to create() is the xdg base surface, which is exactly
+	 * what focused_toplevel() compares against. */
+	struct pokidee_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->xdg_toplevel->base->surface == surface) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
+static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
+	if (appmenu->toplevel != NULL && appmenu->toplevel->appmenu == appmenu) {
+		appmenu->toplevel->appmenu = NULL;
+	}
+	if (appmenu->surface != NULL) {
+		wl_list_remove(&appmenu->surface_destroy.link);
+	}
+	free(appmenu->service);
+	free(appmenu->path);
+	free(appmenu);
+}
+
+static void appmenu_surface_destroy(struct wl_listener *listener, void *data) {
+	(void)data;
+	struct pokidee_appmenu *appmenu =
+		wl_container_of(listener, appmenu, surface_destroy);
+	/* The window is going away. Drop the object's link to it so a later
+	 * set_address cannot reach freed memory; the resource itself is the client's
+	 * to release, and it may outlive the surface. */
+	wl_list_remove(&appmenu->surface_destroy.link);
+	if (appmenu->toplevel != NULL && appmenu->toplevel->appmenu == appmenu) {
+		appmenu->toplevel->appmenu = NULL;
+	}
+	appmenu->surface = NULL;
+	appmenu->toplevel = NULL;
+}
+
+static void appmenu_handle_destroy(struct wl_resource *resource) {
+	struct pokidee_appmenu *appmenu = wl_resource_get_user_data(resource);
+	if (appmenu != NULL) {
+		appmenu_destroy(appmenu);
+	}
+}
+
+static void appmenu_handle_set_address(struct wl_client *client,
+		struct wl_resource *resource, const char *service_name,
+		const char *object_path) {
+	(void)client;
+	struct pokidee_appmenu *appmenu = wl_resource_get_user_data(resource);
+	if (appmenu == NULL) {
+		/* The window died before the address arrived. */
+		return;
+	}
+	free(appmenu->service);
+	free(appmenu->path);
+	appmenu->service = strdup(service_name);
+	appmenu->path = strdup(object_path);
+	wlr_log(WLR_DEBUG, "appmenu: set_address %s %s", service_name, object_path);
+}
+
+static void appmenu_handle_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct org_kde_kwin_appmenu_interface appmenu_impl = {
+	.set_address = appmenu_handle_set_address,
+	.release = appmenu_handle_release,
+};
+
+static void appmenu_manager_handle_create(struct wl_client *client,
+		struct wl_resource *resource, uint32_t id, struct wl_resource *surface_resource) {
+	struct pokidee_server *server = wl_resource_get_user_data(resource);
+	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+
+	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, surface);
+	if (toplevel == NULL) {
+		/* Not a window we manage (a layer surface, or one we have not seen yet).
+		 * The client will not get a menu out of this, but it must not error
+		 * either — clients create the object speculatively. */
+		struct wl_resource *orphan = wl_resource_create(client,
+			&org_kde_kwin_appmenu_interface, wl_resource_get_version(resource), id);
+		wl_resource_set_implementation(orphan, &appmenu_impl, NULL, NULL);
+		return;
+	}
+
+	struct pokidee_appmenu *appmenu = calloc(1, sizeof(*appmenu));
+	appmenu->toplevel = toplevel;
+	appmenu->surface = surface;
+	toplevel->appmenu = appmenu;
+
+	struct wl_resource *appmenu_resource = wl_resource_create(client,
+		&org_kde_kwin_appmenu_interface, wl_resource_get_version(resource), id);
+	appmenu->resource = appmenu_resource;
+	wl_resource_set_implementation(appmenu_resource, &appmenu_impl, appmenu,
+		appmenu_handle_destroy);
+
+	/* A window closing while its appmenu is alive must not leave the object
+	 * pointing at freed memory. */
+	appmenu->surface_destroy.notify = appmenu_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &appmenu->surface_destroy);
+}
+
+static void appmenu_manager_handle_release(struct wl_client *client,
+		struct wl_resource *resource) {
+	wl_resource_destroy(resource);
+}
+
+static const struct org_kde_kwin_appmenu_manager_interface appmenu_manager_impl = {
+	.create = appmenu_manager_handle_create,
+	.release = appmenu_manager_handle_release,
+};
+
+static void appmenu_bind(struct wl_client *client, void *data, uint32_t version,
+		uint32_t id) {
+	/* Firefox binds with MIN(version, 2) and calls the manager's release(),
+	 * which only exists in v2 — advertising 1 would make that a protocol error. */
+	struct wl_resource *resource = wl_resource_create(client,
+		&org_kde_kwin_appmenu_manager_interface, version, id);
+	wl_resource_set_implementation(resource, &appmenu_manager_impl, data, NULL);
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
 	char *startup_cmd = NULL;
@@ -2062,6 +2219,12 @@ int main(int argc, char *argv[]) {
 	server.layer_shell = wlr_layer_shell_v1_create(server.wl_display, 4);
 	server.new_layer_surface.notify = server_new_layer_surface;
 	wl_signal_add(&server.layer_shell->events.new_surface, &server.new_layer_surface);
+
+	/* 앱이 자기 창의 메뉴 주소를 알려주는 통로. 이걸 광고해야 앱이 메뉴를
+	 * 내놓는다 — Firefox는 매니저가 없으면 조용히 포기하고, kate는 Qt가
+	 * dbusmenu 배선을 미룬다. */
+	wl_global_create(server.wl_display, &org_kde_kwin_appmenu_manager_interface,
+		2, &server, appmenu_bind);
 
 	/*
 	 * Creates a cursor, which is a wlroots utility for tracking the cursor
