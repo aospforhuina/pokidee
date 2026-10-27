@@ -3,6 +3,8 @@
 // QML에는 없는 세 가지만 C++이 맡는다: 앱 실행(QProcess), 창 목록(Wayland),
 // 창의 입력 영역(QRegion). 그리는 건 전부 main.qml이 한다
 // (Qt Quick Controls 같은 스톡 위젯 없음).
+#include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QList>
@@ -413,6 +415,23 @@ int main(int argc, char *argv[]) {
 	// 설치한 아이콘(foot, firefox)은 거기서 찾아지지만 KDE 앱(kate)의 아이콘은
 	// breeze에만 있다. breeze-icons가 없으면 그냥 못 찾고 글자로 떨어진다.
 	QIcon::setFallbackThemeName(QStringLiteral("breeze"));
+
+	// 저장소의 폰트를 시스템에 설치하지 않고 바로 쓴다. 이게 없으면 Theme.qml의
+	// "Pretendard"가 안 잡혀 DejaVu Sans로 조용히 떨어진다 — 폰트를 ~/.local/share/fonts에
+	// 복사하고 fc-cache를 돌리는 단계를 기계마다 되풀이할 이유가 없다.
+	//
+	// 셸 실행 파일 옆의 fonts/를 본다. 실행 파일이 저장소 밖에 있으면(설치본)
+	// 경로가 없어 그냥 넘어가고, 그때는 시스템에 설치된 폰트를 쓴다.
+	{
+		const QString fontsDir = QCoreApplication::applicationDirPath()
+			+ QStringLiteral("/../fonts");
+		if (QDir(fontsDir).exists()) {
+			QFontDatabase::addApplicationFontsFromDir(fontsDir);
+		} else {
+			qInfo("pokidee-shell: %s 없음 — 시스템 폰트로 그린다",
+				qPrintable(fontsDir));
+		}
+	}
 
 	Launcher launcher;
 	WindowList windows;
