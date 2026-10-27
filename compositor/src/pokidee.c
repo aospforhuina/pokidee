@@ -1335,10 +1335,6 @@ static struct wlr_output *cursor_output(struct pokidee_server *server) {
 	return fallback->wlr_output;
 }
 
-/* Space left between a maximized window and the dock. Flush against it the two
- * read as one surface. */
-#define MAXIMIZED_BOTTOM_GAP 8
-
 /* Maximize or restore a window inside its output's usable area. wlroots does no
  * window management of its own, so we keep the previous geometry here. */
 static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
@@ -1358,8 +1354,12 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 
 		struct wlr_output *output = toplevel_output(server, toplevel);
 		if (output != NULL) {
+			/* Fills the output's usable area exactly. The layer-shell
+			 * exclusive zones already keep it clear of the menu bar and
+			 * the dock, so no extra gap is needed — and macOS maximized
+			 * windows sit flush against the menu bar with nothing left
+			 * over at the bottom. */
 			struct wlr_box usable = output_usable_area(server, output);
-			usable.height -= MAXIMIZED_BOTTOM_GAP;
 			/* The client gets its new size immediately — only the position
 			 * slides, since the size jumps with the client's next buffer
 			 * anyway. */
