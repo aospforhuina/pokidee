@@ -34,6 +34,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "appmenu-server-protocol.h"
+#include "pokidee-appmenu-server-protocol.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
 enum pokidee_cursor_mode {
@@ -65,6 +66,8 @@ struct pokidee_server {
 	 * appmenu_bind_toplevel. Separate from `toplevels` because such an object
 	 * is created before its window and can outlive it. */
 	struct wl_list appmenus;
+	/* Shells listening for the focused window's menu address. Usually one. */
+	struct wl_list appmenu_shells;
 
 	/* Publishes the window list to the shell (Dock), and is the only way a
 	 * minimized window can be brought back with the mouse. */
@@ -184,6 +187,9 @@ struct pokidee_popup {
  * at all (Firefox does this while its menu is still being built). */
 struct pokidee_appmenu {
 	struct wl_resource *resource;
+	/* Needed to tell the shells about a new address even before this object
+	 * has been paired with its window. */
+	struct pokidee_server *server;
 	struct pokidee_toplevel *toplevel;
 	/* The surface we were created for. Kept only to know whether this object is
 	 * still about this toplevel — see appmenu_surface_destroy. */
@@ -267,6 +273,10 @@ static void anim_cancel(struct pokidee_toplevel *toplevel);
 static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
 		bool hide_at_end);
 
+/* Defined with the appmenu code, but the focus changes here are what the shell
+ * needs to hear about — the menu bar follows keyboard focus. */
+static void appmenu_notify_active(struct pokidee_server *server);
+
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL) {
@@ -320,6 +330,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
 	}
+	appmenu_notify_active(server);
 }
 
 static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
@@ -342,6 +353,9 @@ static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
 	}
+	/* A layer surface takes the keyboard, so no window is focused any more and
+	 * the menu bar has nothing to show. */
+	appmenu_notify_active(layer_surface->server);
 }
 
 static void keyboard_handle_modifiers(
@@ -2042,6 +2056,9 @@ static void appmenu_handle_set_address(struct wl_client *client,
 	appmenu->service = strdup(service_name);
 	appmenu->path = strdup(object_path);
 	wlr_log(WLR_DEBUG, "appmenu: set_address %s %s", service_name, object_path);
+	/* The window may already be the focused one — this is the usual order for
+	 * Qt, which names its menu before the window is mapped. */
+	appmenu_notify_active(appmenu->server);
 }
 
 static void appmenu_handle_release(struct wl_client *client,
@@ -2075,6 +2092,7 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 		wl_list_length(&server->toplevels));
 
 	struct pokidee_appmenu *appmenu = calloc(1, sizeof(*appmenu));
+	appmenu->server = server;
 	appmenu->surface = surface;
 	/* The client owns this resource until it releases it, so the object has to
 	 * survive on its own — the window it is waiting for may never appear. */
@@ -2104,6 +2122,66 @@ static const struct org_kde_kwin_appmenu_manager_interface appmenu_manager_impl 
 	.create = appmenu_manager_handle_create,
 	.release = appmenu_manager_handle_release,
 };
+
+/* Telling the shell where the focused window's menu is (protocol/pokidee-appmenu-v1.xml).
+ *
+ * This exists only because the KDE protocol has no events: set_address arrives,
+ * we store it, and there is no way to pass it on. So Pokidee advertises a second
+ * interface of its own, and the shell binds that one instead. */
+
+struct pokidee_appmenu_shell {
+	struct wl_resource *resource;
+	struct wl_list link;
+};
+
+static void appmenu_shell_send(struct pokidee_appmenu_shell *shell,
+		struct pokidee_server *server) {
+	struct pokidee_toplevel *toplevel = focused_toplevel(server);
+	struct pokidee_appmenu *appmenu = toplevel != NULL ? toplevel->appmenu : NULL;
+	/* Empty means "no menu". Nothing focused and "focused but no address yet"
+	 * are the same to the shell, so they are the same on the wire. */
+	const char *service = "";
+	const char *path = "";
+	if (appmenu != NULL && appmenu->service != NULL && appmenu->path != NULL) {
+		service = appmenu->service;
+		path = appmenu->path;
+	}
+	pokidee_appmenu_v1_send_menu_changed(shell->resource, service, path);
+}
+
+static void appmenu_notify_active(struct pokidee_server *server) {
+	struct pokidee_appmenu_shell *shell;
+	wl_list_for_each(shell, &server->appmenu_shells, link) {
+		appmenu_shell_send(shell, server);
+	}
+}
+
+static void appmenu_shell_handle_destroy(struct wl_resource *resource) {
+	struct pokidee_appmenu_shell *shell = wl_resource_get_user_data(resource);
+	if (shell == NULL) {
+		return;
+	}
+	wl_list_remove(&shell->link);
+	free(shell);
+}
+
+static void appmenu_shell_bind(struct wl_client *client, void *data,
+		uint32_t version, uint32_t id) {
+	struct pokidee_server *server = data;
+	struct wl_resource *resource = wl_resource_create(client,
+		&pokidee_appmenu_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	struct pokidee_appmenu_shell *shell = calloc(1, sizeof(*shell));
+	shell->resource = resource;
+	wl_list_insert(&server->appmenu_shells, &shell->link);
+	wl_resource_set_implementation(resource, NULL, shell, appmenu_shell_handle_destroy);
+	/* A shell that starts after a window is already focused would otherwise
+	 * have to wait for the next focus change to learn what is in front. */
+	appmenu_shell_send(shell, server);
+}
 
 static void appmenu_bind(struct wl_client *client, void *data, uint32_t version,
 		uint32_t id) {
@@ -2245,6 +2323,7 @@ int main(int argc, char *argv[]) {
 	 */
 	wl_list_init(&server.toplevels);
 	wl_list_init(&server.appmenus);
+	wl_list_init(&server.appmenu_shells);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
@@ -2275,6 +2354,9 @@ int main(int argc, char *argv[]) {
 	 * dbusmenu 배선을 미룬다. */
 	wl_global_create(server.wl_display, &org_kde_kwin_appmenu_manager_interface,
 		2, &server, appmenu_bind);
+	/* 그 주소를 셸에 밀어줄 통로. KDE 프로토콜에 이벤트가 없어서 따로 만든다. */
+	wl_global_create(server.wl_display, &pokidee_appmenu_v1_interface, 1,
+		&server, appmenu_shell_bind);
 
 	/*
 	 * Creates a cursor, which is a wlroots utility for tracking the cursor

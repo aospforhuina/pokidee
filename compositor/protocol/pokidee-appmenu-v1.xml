@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  컴포지터가 셸에 "지금 앞에 있는 창의 메뉴가 어디 있는지" 알려주는 통로.
+
+  KDE의 org_kde_kwin_appmenu에는 **이벤트가 하나도 없다** — 앱이 자기 주소를
+  컴포지터에 알려줄 뿐이고, 컴포지터가 받은 것을 셸에 밀어줄 방법이 그
+  프로토콜에는 없다. 그래서 Pokidee 전용으로 하나 더 만든다. 표준이 아니므로
+  다른 컴포지터로는 옮겨가지 않는다.
+
+  방향이 중요하다: 앱 → 컴포지터 → 셸. 셸이 "누가 활성인가"를 스스로 판단하지
+  않게 컴포지터가 결정해서 밀어준다 — 두 쪽이 따로 판단하면 갈린다.
+-->
+<protocol name="pokidee_appmenu">
+  <interface name="pokidee_appmenu_v1" version="1">
+    <description summary="where the focused window's menu lives">
+      One event, sent whenever the answer changes: focus moved, the window
+      named an address, or the window went away. Empty strings mean "no menu",
+      which covers both "nothing is focused" and "the focused window has not
+      named an address yet" — the shell does the same thing either way.
+    </description>
+    <event name="menu_changed">
+      <description summary="the focused window's menu address changed">
+        The service name is a D-Bus unique name (":1.140"), which dies with the
+        application, so the shell must treat a lookup failure as "no menu"
+        rather than as an error.
+      </description>
+      <arg name="service_name" type="string"/>
+      <arg name="object_path" type="string"/>
+    </event>
+  </interface>
+</protocol>

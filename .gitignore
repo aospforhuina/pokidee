@@ -2,6 +2,8 @@ compositor/pokidee
 compositor/wlr-layer-shell-unstable-v1-protocol.h
 compositor/appmenu-server-protocol.h
 compositor/appmenu-protocol.c
+compositor/pokidee-appmenu-server-protocol.h
+compositor/pokidee-appmenu-protocol.c
 shell/pokidee-shell
 shell/main.moc
 # wayland-scanner가 shell/protocol의 XML에서 만든다

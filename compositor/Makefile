@@ -24,17 +24,30 @@ appmenu-server-protocol.h: protocol/appmenu.xml
 appmenu-protocol.c: protocol/appmenu.xml
 	$(WAYLAND_SCANNER) private-code $< $@
 
-src/pokidee.o: src/pokidee.c wlr-layer-shell-unstable-v1-protocol.h appmenu-server-protocol.h
+# 우리가 만든 프로토콜. 컴포지터가 유일한 구현이므로 여기에도 private-code가
+# 필요하다 (layer-shell은 wlroots가 심볼을 갖고 있어서 헤더만으로 됐다).
+pokidee-appmenu-server-protocol.h: protocol/pokidee-appmenu-v1.xml
+	$(WAYLAND_SCANNER) server-header $< $@
+pokidee-appmenu-protocol.c: protocol/pokidee-appmenu-v1.xml
+	$(WAYLAND_SCANNER) private-code $< $@
+
+src/pokidee.o: src/pokidee.c wlr-layer-shell-unstable-v1-protocol.h \
+		appmenu-server-protocol.h pokidee-appmenu-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -DWLR_USE_UNSTABLE -o $@
 
 appmenu-protocol.o: appmenu-protocol.c appmenu-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
 
-pokidee: src/pokidee.o appmenu-protocol.o
+pokidee-appmenu-protocol.o: pokidee-appmenu-protocol.c pokidee-appmenu-server-protocol.h
+	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
+
+pokidee: src/pokidee.o appmenu-protocol.o pokidee-appmenu-protocol.o
 	$(CC) $^ -g -Werror $(CFLAGS) $(LDFLAGS) $(LIBS) -o $@
 
 clean:
 	rm -f pokidee src/pokidee.o appmenu-protocol.o appmenu-protocol.c \
-		wlr-layer-shell-unstable-v1-protocol.h appmenu-server-protocol.h
+		pokidee-appmenu-protocol.o pokidee-appmenu-protocol.c \
+		wlr-layer-shell-unstable-v1-protocol.h appmenu-server-protocol.h \
+		pokidee-appmenu-server-protocol.h
 
 .PHONY: all clean
