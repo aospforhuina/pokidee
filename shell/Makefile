@@ -1,6 +1,6 @@
 PKG_CONFIG?=pkg-config
 
-QT_PKGS=Qt6Core Qt6Gui Qt6Qml Qt6Quick
+QT_PKGS=Qt6Core Qt6DBus Qt6Gui Qt6Qml Qt6Quick
 WAYLAND_PKGS=wayland-client
 # -fPIC/-pie: Qt6는 -reduce-relocations으로 빌드돼서, PIE가 아닌 실행 파일에서는
 # QSocketNotifier 같은 클래스의 staticMetaObject 참조가 링크 단계에서 막힌다.

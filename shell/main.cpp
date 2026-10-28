@@ -3,6 +3,7 @@
 // QML에는 없는 세 가지만 C++이 맡는다: 앱 실행(QProcess), 창 목록(Wayland),
 // 창의 입력 영역(QRegion). 그리는 건 전부 main.qml이 한다
 // (Qt Quick Controls 같은 스톡 위젯 없음).
+#include <QDBusConnection>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -403,6 +404,55 @@ void WindowList::handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *han
 	self->refresh();
 }
 
+// 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.
+//
+// Wayland에는 창의 메뉴가 어디 있는지 알려주는 표준이 없어서 KDE가
+// org_kde_kwin_appmenu를 만들었고, 컴포지터가 그걸 구현한다. 그런데 Qt도 Firefox도
+// 그 프로토콜만 보고 움직이지 않는다 — 둘 다 세션 버스에
+// com.canonical.AppMenu.Registrar가 등록돼 있는지를 **먼저** 확인하고, 없으면
+// 메뉴를 아예 내놓지 않는다:
+//
+//   Qt      QGenericUnixTheme::createPlatformMenuBar() → isDBusGlobalMenuAvailable()
+//   Firefox DBusMenuBar::OnNameOwnerChanged() → 이름 소유자가 없으면 즉시 return
+//           (그래서 appmenu의 create를 한 번도 보내지 않는다)
+//
+// 이 이름을 점유하는 것만으로 두 앱이 appmenu 프로토콜을 쓰기 시작한다. 주소
+// 자체는 컴포지터가 set_address로 받아 셸에 밀어준다.
+class AppMenuRegistrar : public QObject {
+	Q_OBJECT
+	Q_CLASSINFO("D-Bus Interface", "com.canonical.AppMenu.Registrar")
+public:
+	explicit AppMenuRegistrar(QObject *parent = nullptr) : QObject(parent) {
+		QDBusConnection bus = QDBusConnection::sessionBus();
+		if (!bus.isConnected()) {
+			qWarning("pokidee-shell: 세션 버스가 없다 — 앱이 메뉴를 내놓지 않는다");
+			return;
+		}
+		const QString path = QStringLiteral("/com/canonical/AppMenu/Registrar");
+		if (!bus.registerObject(path, this, QDBusConnection::ExportAllSlots)) {
+			qWarning("pokidee-shell: registrar 객체를 올리지 못했다 (%s)",
+				qPrintable(path));
+			return;
+		}
+		if (!bus.registerService(QStringLiteral("com.canonical.AppMenu.Registrar"))) {
+			qWarning("pokidee-shell: registrar 이름을 잡지 못했다 — 다른 셸이 점유 중?");
+		}
+	}
+
+public slots:
+	// Unity 스펙의 registrar. windowId는 X11 XID 기준이라 Wayland에서는 의미가
+	// 없다 — 주소는 컴포지터가 따로 받는다. 여기서는 앱이 이름을 확인하고
+	// 호출을 에러 없이 끝낼 수 있게 하는 것이 목적이다.
+	void RegisterWindow(uint windowId, const QString &menuObjectPath) {
+		qInfo("pokidee-shell: registrar: RegisterWindow(%u, %s)", windowId,
+			qPrintable(menuObjectPath));
+	}
+
+	void UnregisterWindow(uint windowId) {
+		qInfo("pokidee-shell: registrar: UnregisterWindow(%u)", windowId);
+	}
+};
+
 int main(int argc, char *argv[]) {
 	// QGuiApplication 생성 전에 호출해야 한다. 이래야 모든 창이
 	// wlr-layer-shell surface가 된다. (layer-shell-qt QML 모듈은 이걸
@@ -446,6 +496,9 @@ int main(int argc, char *argv[]) {
 	Launcher launcher;
 	WindowList windows;
 	WindowMask windowMask;
+	// 앱이 뜨기 전에 이름을 잡아둔다. Qt는 앱을 띄울 때 한 번만 확인하고,
+	// 그때 없으면 다시 보지 않는다.
+	AppMenuRegistrar appMenuRegistrar;
 
 	QQmlApplicationEngine engine;
 	// 엔진이 프로바이더를 가져간다 (수명 관리 포함).
