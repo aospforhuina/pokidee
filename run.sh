@@ -10,14 +10,26 @@ trap 'exit 130' INT TERM
 
 : > "$LOG"
 
+# pull·빌드가 실패하면 컴포지터를 아예 띄우지 않는다. 예전에는 실패를 삼키고
+# 옛 바이너리를 실행해서, 화면에는 "고친 게 반영이 안 됐다"로만 보였다 (함정 #11).
+#
+# tee에 물리지 않고 리다이렉트하는 이유: `{ ...; } | tee`의 종료 상태는 tee의
+# 것이므로 파이프 안의 exit 1이 스크립트를 멈추지 못한다. 상태를 직접 잡는다.
+status=0
 {
 	echo "=== pull ==="
-	git -C "$ROOT" pull --ff-only || echo "pull 실패 — 로컬 코드로 계속"
+	git -C "$ROOT" pull --ff-only || exit 1
 	echo "=== build ==="
-	make -C "$ROOT/compositor"
-	make -C "$ROOT/shell"
+	make -C "$ROOT/compositor" || exit 1
+	make -C "$ROOT/shell" || exit 1
 	echo "=== run ==="
-} 2>&1 | tee -a "$LOG"
+} > "$LOG" 2>&1 || status=$?
+cat "$LOG"
+
+if [ "$status" -ne 0 ]; then
+	echo "=== 중단: pull 또는 빌드 실패 (위 로그 참고) ===" | tee -a "$LOG"
+	exit 1
+fi
 
 cd "$ROOT/compositor"
 # 이 VM의 가상 GPU(bochs)는 실제 화면(1920x1080)보다 작은 1280x800을 EDID의
