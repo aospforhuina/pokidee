@@ -15,6 +15,14 @@ FOREIGN_TOPLEVEL_H=wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 FOREIGN_TOPLEVEL_C=wlr-foreign-toplevel-management-unstable-v1-protocol.c
 FOREIGN_TOPLEVEL_O=wlr-foreign-toplevel-management-unstable-v1-protocol.o
 
+# 컴포지터가 광고하는 우리 프로토콜. 컴포지터와 셸이 **같은 계약**을 쓰므로
+# XML을 복사해 두지 않고 컴포지터 쪽 파일을 그대로 본다 — 복사본을 두면
+# 한쪽만 고쳐도 조용히 갈라진다.
+POKIDEE_APPMENU_XML=../compositor/protocol/pokidee-appmenu-v1.xml
+POKIDEE_APPMENU_H=pokidee-appmenu-v1-client-protocol.h
+POKIDEE_APPMENU_C=pokidee-appmenu-v1-protocol.c
+POKIDEE_APPMENU_O=pokidee-appmenu-v1-protocol.o
+
 all: pokidee-shell
 
 # 벤더링한 프로토콜에서 클라이언트 스텁을 만든다 (컴포지터 Makefile과 같은 방식).
@@ -23,20 +31,30 @@ $(FOREIGN_TOPLEVEL_H): $(FOREIGN_TOPLEVEL_XML)
 $(FOREIGN_TOPLEVEL_C): $(FOREIGN_TOPLEVEL_XML)
 	$(WAYLAND_SCANNER) private-code $< $@
 
+$(POKIDEE_APPMENU_H): $(POKIDEE_APPMENU_XML)
+	$(WAYLAND_SCANNER) client-header $< $@
+$(POKIDEE_APPMENU_C): $(POKIDEE_APPMENU_XML)
+	$(WAYLAND_SCANNER) private-code $< $@
+
 # Q_OBJECT 때문에 moc가 필요하다.
 main.moc: main.cpp
 	$(MOC) $< -o $@
 
-main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H)
+main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H) $(POKIDEE_APPMENU_H)
 	$(CXX) -c main.cpp -g -Wall $(CXXFLAGS) -o $@
 
 $(FOREIGN_TOPLEVEL_O): $(FOREIGN_TOPLEVEL_C) $(FOREIGN_TOPLEVEL_H)
 	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
 
-pokidee-shell: main.o $(FOREIGN_TOPLEVEL_O)
+$(POKIDEE_APPMENU_O): $(POKIDEE_APPMENU_C) $(POKIDEE_APPMENU_H)
+	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
+
+pokidee-shell: main.o $(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_O)
 	$(CXX) $^ -g -pie $(LIBS) -o $@
 
 clean:
-	rm -f pokidee-shell main.o main.moc $(FOREIGN_TOPLEVEL_H) $(FOREIGN_TOPLEVEL_C) $(FOREIGN_TOPLEVEL_O)
+	rm -f pokidee-shell main.o main.moc $(FOREIGN_TOPLEVEL_H) $(FOREIGN_TOPLEVEL_C) \
+		$(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_H) $(POKIDEE_APPMENU_C) \
+		$(POKIDEE_APPMENU_O)
 
 .PHONY: all clean

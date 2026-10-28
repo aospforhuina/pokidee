@@ -9,6 +9,8 @@ shell/main.moc
 # wayland-scanner가 shell/protocol의 XML에서 만든다
 shell/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 shell/wlr-foreign-toplevel-management-unstable-v1-protocol.c
+shell/pokidee-appmenu-v1-client-protocol.h
+shell/pokidee-appmenu-v1-protocol.c
 *.o
 lastnight.txt
 

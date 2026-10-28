@@ -24,6 +24,7 @@
 
 #include <wayland-client.h>
 
+#include "pokidee-appmenu-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 class Launcher : public QObject {
@@ -404,6 +405,128 @@ void WindowList::handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *han
 	self->refresh();
 }
 
+// 컴포지터가 알려주는 "지금 앞에 있는 창의 메뉴 주소".
+//
+// KDE appmenu 프로토콜에는 이벤트가 하나도 없어서, 컴포지터가 따로 광고하는
+// pokidee-appmenu-v1으로 받는다 (compositor/protocol/pokidee-appmenu-v1.xml).
+// 셸은 "누가 활성인가"를 스스로 판단하지 않는다 — 그 판단은 컴포지터가 하고
+// 여기는 온 값을 그대로 받는다.
+//
+// 빈 문자열은 "메뉴 없음"이다. 포커스된 창이 없는 것과 주소를 아직 알리지 않은
+// 것이 셸에게는 같은 일이라 선 위에서도 같다.
+class AppMenu : public QObject {
+	Q_OBJECT
+	// QML은 프로퍼티 읽기만 의존성으로 잡는다. 함수로 읽게 하면 주소가 바뀌어도
+	// 화면이 안 바뀐다 (WindowList와 같은 이유).
+	Q_PROPERTY(QString service READ service NOTIFY menuChanged)
+	Q_PROPERTY(QString objectPath READ objectPath NOTIFY menuChanged)
+public:
+	explicit AppMenu(QObject *parent = nullptr);
+	~AppMenu() override;
+
+	QString service() const { return m_service; }
+	QString objectPath() const { return m_objectPath; }
+
+signals:
+	void menuChanged();
+
+private:
+	void registryGlobal(uint32_t name, const char *interface, uint32_t version);
+
+	static void registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version);
+	static void registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t name);
+	static void menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
+		const char *serviceName, const char *objectPath);
+
+	QString m_service;
+	QString m_objectPath;
+
+	wl_display *m_display = nullptr;
+	wl_registry *m_registry = nullptr;
+	pokidee_appmenu_v1 *m_appmenu = nullptr;
+	QSocketNotifier *m_notifier = nullptr;
+
+	static const pokidee_appmenu_v1_listener menuListener;
+};
+
+const pokidee_appmenu_v1_listener AppMenu::menuListener = {
+	.menu_changed = menuChangedCb,
+};
+
+AppMenu::AppMenu(QObject *parent) : QObject(parent) {
+	m_display = wl_display_connect(nullptr);
+	if (m_display == nullptr) {
+		qWarning("pokidee-shell: cannot reach the compositor, no menus");
+		return;
+	}
+
+	m_registry = wl_display_get_registry(m_display);
+	static const wl_registry_listener registryListener = {
+		.global = registryGlobalCb,
+		.global_remove = registryGlobalRemoveCb,
+	};
+	wl_registry_add_listener(m_registry, &registryListener, this);
+
+	// WindowList와 달리 여기서는 roundtrip하지 않는다. 첫 roundtrip은
+	// 컴포지터가 bind 직후 보내는 초기 menu_changed를 **연결하기 전에** 처리해
+	// 버려서 그 값이 조용히 사라진다. flush만 하고 이벤트 루프가 받게 둔다.
+	wl_display_flush(m_display);
+
+	m_notifier = new QSocketNotifier(wl_display_get_fd(m_display),
+		QSocketNotifier::Read, this);
+	connect(m_notifier, &QSocketNotifier::activated, this,
+		[this](QSocketDescriptor, QSocketNotifier::Type) {
+			if (wl_display_dispatch(m_display) < 0) {
+				m_notifier->setEnabled(false);
+			}
+		});
+}
+
+AppMenu::~AppMenu() {
+	// QSocketNotifier가 먼저 죽어야 dispatch가 끊긴 fd를 건드리지 않는다.
+	delete m_notifier;
+	if (m_appmenu != nullptr) {
+		pokidee_appmenu_v1_destroy(m_appmenu);
+	}
+	if (m_registry != nullptr) {
+		wl_registry_destroy(m_registry);
+	}
+	if (m_display != nullptr) {
+		wl_display_disconnect(m_display);
+	}
+}
+
+void AppMenu::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
+	Q_UNUSED(version);
+	if (qstrcmp(interface, pokidee_appmenu_v1_interface.name) == 0 && m_appmenu == nullptr) {
+		m_appmenu = static_cast<pokidee_appmenu_v1 *>(
+			wl_registry_bind(m_registry, name, &pokidee_appmenu_v1_interface, 1));
+		pokidee_appmenu_v1_add_listener(m_appmenu, &menuListener, this);
+	}
+}
+
+void AppMenu::registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	Q_UNUSED(registry);
+	static_cast<AppMenu *>(data)->registryGlobal(name, interface, version);
+}
+
+void AppMenu::registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t name) {
+	Q_UNUSED(data);
+	Q_UNUSED(registry);
+	Q_UNUSED(name);
+}
+
+void AppMenu::menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
+		const char *serviceName, const char *objectPath) {
+	Q_UNUSED(handle);
+	AppMenu *self = static_cast<AppMenu *>(data);
+	self->m_service = QString::fromUtf8(serviceName);
+	self->m_objectPath = QString::fromUtf8(objectPath);
+	emit self->menuChanged();
+}
+
 // 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.
 //
 // Wayland에는 창의 메뉴가 어디 있는지 알려주는 표준이 없어서 KDE가
@@ -495,6 +618,7 @@ int main(int argc, char *argv[]) {
 
 	Launcher launcher;
 	WindowList windows;
+	AppMenu appMenu;
 	WindowMask windowMask;
 	// 앱이 뜨기 전에 이름을 잡아둔다. Qt는 앱을 띄울 때 한 번만 확인하고,
 	// 그때 없으면 다시 보지 않는다.
@@ -506,6 +630,13 @@ int main(int argc, char *argv[]) {
 	engine.rootContext()->setContextProperty(QStringLiteral("launcher"), &launcher);
 	engine.rootContext()->setContextProperty(QStringLiteral("windows"), &windows);
 	engine.rootContext()->setContextProperty(QStringLiteral("windowMask"), &windowMask);
+	engine.rootContext()->setContextProperty(QStringLiteral("appMenu"), &appMenu);
+
+	// 화면에 메뉴가 붙기 전까지는 주소가 오는지 로그로만 확인한다.
+	QObject::connect(&appMenu, &AppMenu::menuChanged, &appMenu, [&appMenu]() {
+		qInfo("pokidee-shell: menu -> service='%s' path='%s'",
+			qPrintable(appMenu.service()), qPrintable(appMenu.objectPath()));
+	});
 
 	const QString qmlPath = argc > 1
 		? QString::fromLocal8Bit(argv[1])
