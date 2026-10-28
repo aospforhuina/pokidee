@@ -2019,6 +2019,10 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
 
 	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, surface);
+	/* Logged unconditionally: whether clients even send create() is the first
+	 * thing to check when no menu shows up, and it is otherwise invisible. */
+	wlr_log(WLR_DEBUG, "appmenu: create -> %s",
+		toplevel != NULL ? "a window" : "no window");
 	if (toplevel == NULL) {
 		/* Not a window we manage (a layer surface, or one we have not seen yet).
 		 * The client will not get a menu out of this, but it must not error
