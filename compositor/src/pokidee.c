@@ -2020,9 +2020,20 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 
 	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, surface);
 	/* Logged unconditionally: whether clients even send create() is the first
-	 * thing to check when no menu shows up, and it is otherwise invisible. */
-	wlr_log(WLR_DEBUG, "appmenu: create -> %s",
-		toplevel != NULL ? "a window" : "no window");
+	 * thing to check when no menu shows up, and it is otherwise invisible.
+	 * The pid tells "an app asked" apart from "our own shell asked", and the
+	 * role tells which surface kind arrived — a layer surface can never match
+	 * a window, so create() landing on one looks exactly like a matching bug. */
+	pid_t pid = 0;
+	uid_t uid = 0;
+	gid_t gid = 0;
+	wl_client_get_credentials(client, &pid, &uid, &gid);
+	(void)uid;
+	(void)gid;
+	wlr_log(WLR_DEBUG, "appmenu: create from pid %d -> %s (role=%s, windows=%d)",
+		(int)pid, toplevel != NULL ? "a window" : "no window",
+		surface != NULL && surface->role != NULL ? surface->role->name : "(none)",
+		wl_list_length(&server->toplevels));
 	if (toplevel == NULL) {
 		/* Not a window we manage (a layer surface, or one we have not seen yet).
 		 * The client will not get a menu out of this, but it must not error
