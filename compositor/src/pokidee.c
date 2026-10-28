@@ -61,6 +61,10 @@ struct pokidee_server {
 	struct wl_listener new_decoration;
 	struct wlr_xdg_decoration_manager_v1 *decoration_manager;
 	struct wl_list toplevels;
+	/* Appmenu objects, whether or not their window exists yet — see
+	 * appmenu_bind_toplevel. Separate from `toplevels` because such an object
+	 * is created before its window and can outlive it. */
+	struct wl_list appmenus;
 
 	/* Publishes the window list to the shell (Dock), and is the only way a
 	 * minimized window can be brought back with the mouse. */
@@ -186,6 +190,8 @@ struct pokidee_appmenu {
 	struct wlr_surface *surface;
 	char *service;
 	char *path;
+	/* In server->appmenus, so a window that appears later can find us. */
+	struct wl_list link;
 	struct wl_listener surface_destroy;
 };
 
@@ -1721,6 +1727,11 @@ static void server_new_xdg_decoration(struct wl_listener *listener, void *data) 
 	decoration_apply_mode(decoration);
 }
 
+/* Defined next to the appmenu code, but needed here: a window appearing is what
+ * lets an appmenu object that arrived early find its toplevel. */
+static void appmenu_bind_toplevel(struct pokidee_server *server,
+	struct pokidee_appmenu *appmenu);
+
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
 	struct pokidee_server *server = wl_container_of(listener, server, new_xdg_toplevel);
@@ -1740,6 +1751,15 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		toplevel->scene_tree, xdg_toplevel->base);
 	xdg_toplevel->base->data = toplevel->surface_tree;
 	toplevel_titlebar_create(toplevel);
+
+	/* A client that sent appmenu create() before this window existed is still
+	 * waiting for it — see appmenu_bind_toplevel. */
+	struct pokidee_appmenu *appmenu;
+	wl_list_for_each(appmenu, &server->appmenus, link) {
+		if (appmenu->toplevel == NULL) {
+			appmenu_bind_toplevel(server, appmenu);
+		}
+	}
 
 	/* Advertise the window to the shell. wlroots only carries the state; every
 	 * field the shell sees is put there by us. */
@@ -1953,6 +1973,26 @@ static struct pokidee_toplevel *toplevel_for_surface(struct pokidee_server *serv
 	return NULL;
 }
 
+/* Pair an appmenu object with its window, from whichever side arrives second.
+ *
+ * create() comes first, before the window exists: Qt sends it while the surface
+ * still has no xdg_toplevel role (measured — the log shows role=xdg_surface with
+ * a window count of zero). Pairing therefore cannot happen at create() time, and
+ * doing it only when the window appears would miss clients that create the
+ * object late. Both ends call this; the second one does the work. */
+static void appmenu_bind_toplevel(struct pokidee_server *server,
+		struct pokidee_appmenu *appmenu) {
+	if (appmenu->surface == NULL) {
+		return;
+	}
+	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, appmenu->surface);
+	if (toplevel == NULL) {
+		return;
+	}
+	appmenu->toplevel = toplevel;
+	toplevel->appmenu = appmenu;
+}
+
 static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
 	if (appmenu->toplevel != NULL && appmenu->toplevel->appmenu == appmenu) {
 		appmenu->toplevel->appmenu = NULL;
@@ -1960,6 +2000,7 @@ static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
 	if (appmenu->surface != NULL) {
 		wl_list_remove(&appmenu->surface_destroy.link);
 	}
+	wl_list_remove(&appmenu->link);
 	free(appmenu->service);
 	free(appmenu->path);
 	free(appmenu);
@@ -2018,36 +2059,26 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 	struct pokidee_server *server = wl_resource_get_user_data(resource);
 	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
 
-	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, surface);
 	/* Logged unconditionally: whether clients even send create() is the first
-	 * thing to check when no menu shows up, and it is otherwise invisible.
-	 * The pid tells "an app asked" apart from "our own shell asked", and the
-	 * role tells which surface kind arrived — a layer surface can never match
-	 * a window, so create() landing on one looks exactly like a matching bug. */
+	 * thing to check when no menu shows up, and it is otherwise invisible. The
+	 * pid tells "an app asked" apart from "our own shell asked", and the role
+	 * says which surface kind arrived. */
 	pid_t pid = 0;
 	uid_t uid = 0;
 	gid_t gid = 0;
 	wl_client_get_credentials(client, &pid, &uid, &gid);
 	(void)uid;
 	(void)gid;
-	wlr_log(WLR_DEBUG, "appmenu: create from pid %d -> %s (role=%s, windows=%d)",
-		(int)pid, toplevel != NULL ? "a window" : "no window",
+	wlr_log(WLR_DEBUG, "appmenu: create from pid %d (role=%s, windows=%d)",
+		(int)pid,
 		surface != NULL && surface->role != NULL ? surface->role->name : "(none)",
 		wl_list_length(&server->toplevels));
-	if (toplevel == NULL) {
-		/* Not a window we manage (a layer surface, or one we have not seen yet).
-		 * The client will not get a menu out of this, but it must not error
-		 * either — clients create the object speculatively. */
-		struct wl_resource *orphan = wl_resource_create(client,
-			&org_kde_kwin_appmenu_interface, wl_resource_get_version(resource), id);
-		wl_resource_set_implementation(orphan, &appmenu_impl, NULL, NULL);
-		return;
-	}
 
 	struct pokidee_appmenu *appmenu = calloc(1, sizeof(*appmenu));
-	appmenu->toplevel = toplevel;
 	appmenu->surface = surface;
-	toplevel->appmenu = appmenu;
+	/* The client owns this resource until it releases it, so the object has to
+	 * survive on its own — the window it is waiting for may never appear. */
+	wl_list_insert(&server->appmenus, &appmenu->link);
 
 	struct wl_resource *appmenu_resource = wl_resource_create(client,
 		&org_kde_kwin_appmenu_interface, wl_resource_get_version(resource), id);
@@ -2057,8 +2088,11 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 
 	/* A window closing while its appmenu is alive must not leave the object
 	 * pointing at freed memory. */
-	appmenu->surface_destroy.notify = appmenu_surface_destroy;
-	wl_signal_add(&surface->events.destroy, &appmenu->surface_destroy);
+	if (surface != NULL) {
+		appmenu->surface_destroy.notify = appmenu_surface_destroy;
+		wl_signal_add(&surface->events.destroy, &appmenu->surface_destroy);
+	}
+	appmenu_bind_toplevel(server, appmenu);
 }
 
 static void appmenu_manager_handle_release(struct wl_client *client,
@@ -2210,6 +2244,7 @@ int main(int argc, char *argv[]) {
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
 	 */
 	wl_list_init(&server.toplevels);
+	wl_list_init(&server.appmenus);
 	server.xdg_shell = wlr_xdg_shell_create(server.wl_display, 3);
 	server.new_xdg_toplevel.notify = server_new_xdg_toplevel;
 	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
