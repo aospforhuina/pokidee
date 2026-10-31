@@ -99,6 +99,32 @@ Window {
             height: 1
             color: root.theme.dockTopEdge
         }
+
+        // 좌우 세로 하이라이트. 위 선과 같은 색이고, 둥근 구간을 비우는 것도
+        // 같다 — 그 아래부터 화면 바닥까지 내려간다. 위 선만 있으면 띠가 독을
+        // 감싸지 못한 것처럼 보인다 (실측: 위 선은 y 1000, 세로 선은 x 329·1590
+        // 열이 y 1006..1079까지 이어진다).
+        Rectangle {
+            anchors {
+                top: parent.top
+                bottom: parent.bottom
+                left: parent.left
+                topMargin: root.theme.dockRadius
+            }
+            width: 1
+            color: root.theme.dockTopEdge
+        }
+
+        Rectangle {
+            anchors {
+                top: parent.top
+                bottom: parent.bottom
+                right: parent.right
+                topMargin: root.theme.dockRadius
+            }
+            width: 1
+            color: root.theme.dockTopEdge
+        }
     }
 
     // 화면 바닥에 붙인다 — 위쪽 라벨 영역의 높이가 바뀌어도 아이콘 위치가
