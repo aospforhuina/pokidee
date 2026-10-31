@@ -3,7 +3,11 @@
 // QML에는 없는 세 가지만 C++이 맡는다: 앱 실행(QProcess), 창 목록(Wayland),
 // 창의 입력 영역(QRegion). 그리는 건 전부 main.qml이 한다
 // (Qt Quick Controls 같은 스톡 위젯 없음).
+#include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -21,6 +25,8 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
 
 #include <wayland-client.h>
 
@@ -405,6 +411,45 @@ void WindowList::handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *han
 	self->refresh();
 }
 
+// dbusmenu의 layout은 재귀 구조다: (id, a{sv}, av). 자식이 자기와 같은 모양이라
+// 이 함수가 자식을 위해 자기를 부른다. 1단계는 최상위 메뉴만 그리지만 깊이를
+// 자르는 코드가 오히려 늘어나므로 들어온 모양 그대로 옮긴다.
+static QVariantMap readMenuItem(const QDBusArgument &arg) {
+	int id = 0;
+	QVariantMap props;
+	QVariantList children;
+
+	arg.beginStructure();
+	arg >> id >> props >> children;
+	arg.endStructure();
+
+	// av를 QVariantList로 받으면 struct 원소는 QDBusArgument를 담은 QVariant로
+	// 온다 — 배열에서 struct를 바로 꺼내는 것보다 이쪽이 확실하다.
+	QVariantList items;
+	for (const QVariant &child : children) {
+		items.append(readMenuItem(child.value<QDBusArgument>()));
+	}
+
+	// 라벨의 밑줄은 니모닉 표시다 ("_File"). 상단바는 니모닉을 안 쓰므로 지운다.
+	QString label = props.value(QStringLiteral("label")).toString();
+	label.remove(QLatin1Char('_'));
+
+	QVariantMap item;
+	item[QStringLiteral("id")] = id;
+	item[QStringLiteral("label")] = label;
+	// 없는 키와 false는 다르다 — 안 보내는 앱이면 항목은 살아 있어야 한다.
+	item[QStringLiteral("enabled")] =
+		props.contains(QStringLiteral("enabled"))
+			? props.value(QStringLiteral("enabled")).toBool() : true;
+	item[QStringLiteral("visible")] =
+		props.contains(QStringLiteral("visible"))
+			? props.value(QStringLiteral("visible")).toBool() : true;
+	item[QStringLiteral("separator")] =
+		props.value(QStringLiteral("type")).toString() == QLatin1String("separator");
+	item[QStringLiteral("children")] = items;
+	return item;
+}
+
 // 컴포지터가 알려주는 "지금 앞에 있는 창의 메뉴 주소".
 //
 // KDE appmenu 프로토콜에는 이벤트가 하나도 없어서, 컴포지터가 따로 광고하는
@@ -414,24 +459,38 @@ void WindowList::handleClosedCb(void *data, zwlr_foreign_toplevel_handle_v1 *han
 //
 // 빈 문자열은 "메뉴 없음"이다. 포커스된 창이 없는 것과 주소를 아직 알리지 않은
 // 것이 셸에게는 같은 일이라 선 위에서도 같다.
+//
+// 주소를 받은 다음은 D-Bus다: 그 주소의 com.canonical.dbusmenu에 GetLayout을
+// 물어 메뉴를 가져오고, 항목을 누르면 Event(id, "clicked")를 보낸다.
 class AppMenu : public QObject {
 	Q_OBJECT
 	// QML은 프로퍼티 읽기만 의존성으로 잡는다. 함수로 읽게 하면 주소가 바뀌어도
 	// 화면이 안 바뀐다 (WindowList와 같은 이유).
 	Q_PROPERTY(QString service READ service NOTIFY menuChanged)
 	Q_PROPERTY(QString objectPath READ objectPath NOTIFY menuChanged)
+	Q_PROPERTY(QVariantList menus READ menus NOTIFY menusChanged)
 public:
 	explicit AppMenu(QObject *parent = nullptr);
 	~AppMenu() override;
 
 	QString service() const { return m_service; }
 	QString objectPath() const { return m_objectPath; }
+	QVariantList menus() const { return m_menus; }
+
+	// 항목 클릭을 앱에 알린다. 앱이 자기 메뉴를 처리하는 방식이 이것뿐이다 —
+	// 컴포지터를 거치지 않고 D-Bus로 바로 간다.
+	Q_INVOKABLE void click(int id);
 
 signals:
 	void menuChanged();
+	void menusChanged();
+
+private slots:
+	void refreshMenu();
 
 private:
 	void registryGlobal(uint32_t name, const char *interface, uint32_t version);
+	void setMenus(const QVariantList &menus);
 
 	static void registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version);
@@ -441,6 +500,7 @@ private:
 
 	QString m_service;
 	QString m_objectPath;
+	QVariantList m_menus;
 
 	wl_display *m_display = nullptr;
 	wl_registry *m_registry = nullptr;
@@ -536,6 +596,71 @@ void AppMenu::menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
 	// 보내는 첫 값을 연결 전에 받아 조용히 버릴 수 있다.
 	qWarning("pokidee-shell: menu -> service='%s' path='%s'", serviceName, objectPath);
 	emit self->menuChanged();
+	self->refreshMenu();
+}
+
+void AppMenu::setMenus(const QVariantList &menus) {
+	m_menus = menus;
+	emit menusChanged();
+}
+
+// 주소가 바뀔 때마다 메뉴를 다시 읽는다. 비동기로 부르는 이유는 앱이 멈춰 있을
+// 때 동기 호출이 UI 스레드를 25초까지 잡아먹기 때문이다.
+void AppMenu::refreshMenu() {
+	// 앱이 바뀌었으니 이전 앱의 갱신 알림은 더 필요 없다.
+	QDBusConnection::sessionBus().disconnect(m_service, m_objectPath,
+		QStringLiteral("com.canonical.dbusmenu"), QStringLiteral("LayoutUpdated"),
+		this, SLOT(refreshMenu()));
+
+	if (m_service.isEmpty() || m_objectPath.isEmpty()) {
+		setMenus(QVariantList());
+		return;
+	}
+
+	// 메뉴가 열려 있는 동안 항목이 바뀌는 앱이 있다 (최근 문서 목록 등).
+	QDBusConnection::sessionBus().connect(m_service, m_objectPath,
+		QStringLiteral("com.canonical.dbusmenu"), QStringLiteral("LayoutUpdated"),
+		this, SLOT(refreshMenu()));
+
+	QDBusInterface iface(m_service, m_objectPath,
+		QStringLiteral("com.canonical.dbusmenu"), QDBusConnection::sessionBus());
+	const QString requested = m_service;
+	QDBusPendingCallWatcher *watcher =
+		new QDBusPendingCallWatcher(iface.asyncCall(QStringLiteral("GetLayout"),
+			0, -1, QStringList()), this);
+	connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, requested] {
+		watcher->deleteLater();
+
+		// 그 사이 주소가 또 바뀌었으면 이 응답은 이미 남의 것이다.
+		if (requested != m_service) {
+			return;
+		}
+
+		QDBusPendingReply<quint32, QDBusArgument> reply = *watcher;
+		if (reply.isError()) {
+			qWarning("pokidee-shell: GetLayout 실패: %s",
+				qPrintable(reply.error().message()));
+			setMenus(QVariantList());
+			return;
+		}
+
+		QVariantList root = readMenuItem(reply.argumentAt<1>())
+			.value(QStringLiteral("children")).toList();
+		qWarning("pokidee-shell: 메뉴 %d개", static_cast<int>(root.size()));
+		setMenus(root);
+	});
+}
+
+void AppMenu::click(int id) {
+	if (m_service.isEmpty() || m_objectPath.isEmpty()) {
+		return;
+	}
+	QDBusInterface iface(m_service, m_objectPath,
+		QStringLiteral("com.canonical.dbusmenu"), QDBusConnection::sessionBus());
+	// 데이터는 빈 int32를 보낸다 — libdbusmenu도 GTK도 이걸 기대하고, 값이
+	// 필요한 앱은 자기 Event 구현에서 꺼내 쓴다.
+	iface.asyncCall(QStringLiteral("Event"), id, QStringLiteral("clicked"),
+		QVariant(0), 0u);
 }
 
 // 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.
