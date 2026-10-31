@@ -78,6 +78,12 @@ Window {
 
     // 독 바탕. 아래 모서리는 화면 밖으로 밀어 잘리게 한다 — Mojave 독은 위 모서리만
     // 둥글고 아래는 각진 채 화면 바닥에 붙기 때문이다 (실측).
+    //
+    // 하이라이트는 테두리로 그린다. 위 선과 좌우 세로 선을 따로 그렸더니 둥근
+    // 구간이 비어 띠가 끊겨 보였다 — 레퍼런스를 다시 재 보면 그 구간도 밝다
+    // (실측: 좌상단 모서리 x 330..332가 y 1000에서 40 84 ac, y 1001에서 6b 8f 42.
+    // 안티에일리어싱된 원호다). Rectangle의 테두리는 둥근 모서리를 따라 그려지므로
+    // 한 번에 이어진다. 아래 모서리는 화면 밖이라 보이지 않는다.
     Rectangle {
         id: slab
         anchors.fill: parent
@@ -85,46 +91,8 @@ Window {
         anchors.bottomMargin: -root.theme.dockRadius
         radius: root.theme.dockRadius
         color: root.theme.dockSurface
-
-        // 위 모서리 1px 하이라이트. 둥근 구간은 비워 둔다 — 직선으로 그으면
-        // 곡선 밖으로 삐져나온다.
-        Rectangle {
-            anchors {
-                top: parent.top
-                left: parent.left
-                right: parent.right
-                leftMargin: root.theme.dockRadius
-                rightMargin: root.theme.dockRadius
-            }
-            height: 1
-            color: root.theme.dockTopEdge
-        }
-
-        // 좌우 세로 하이라이트. 위 선과 같은 색이고, 둥근 구간을 비우는 것도
-        // 같다 — 그 아래부터 화면 바닥까지 내려간다. 위 선만 있으면 띠가 독을
-        // 감싸지 못한 것처럼 보인다 (실측: 위 선은 y 1000, 세로 선은 x 329·1590
-        // 열이 y 1006..1079까지 이어진다).
-        Rectangle {
-            anchors {
-                top: parent.top
-                bottom: parent.bottom
-                left: parent.left
-                topMargin: root.theme.dockRadius
-            }
-            width: 1
-            color: root.theme.dockTopEdge
-        }
-
-        Rectangle {
-            anchors {
-                top: parent.top
-                bottom: parent.bottom
-                right: parent.right
-                topMargin: root.theme.dockRadius
-            }
-            width: 1
-            color: root.theme.dockTopEdge
-        }
+        border.width: 1
+        border.color: root.theme.dockTopEdge
     }
 
     // 화면 바닥에 붙인다 — 위쪽 라벨 영역의 높이가 바뀌어도 아이콘 위치가
