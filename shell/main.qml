@@ -16,7 +16,9 @@ import QtQuick
 
 QtObject {
     property var theme: Qt.createComponent("Theme.qml").createObject(null)
+    // 독과 데스크톱 메뉴가 함께 보는 앱 목록 (Apps.qml).
+    property var apps: Qt.createComponent("Apps.qml").createObject(null)
     property var background: Qt.createComponent("Background.qml").createObject(null, { theme: theme })
-    property var dock: Qt.createComponent("Dock.qml").createObject(null, { theme: theme })
-    property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme })
+    property var dock: Qt.createComponent("Dock.qml").createObject(null, { theme: theme, apps: apps })
+    property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme, apps: apps })
 }

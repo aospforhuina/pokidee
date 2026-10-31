@@ -24,6 +24,9 @@ Window {
     id: root
 
     required property QtObject theme
+    // What each icon launches, and which window belongs to it (Apps.qml) — the
+    // desktop menu shows the same apps, so the list is not written down twice.
+    required property QtObject apps
 
     // Attach this window to the compositor as a bottom layer surface.
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom
@@ -55,23 +58,8 @@ Window {
     readonly property int surfaceHeight: labelArea + reservedHeight
 
     readonly property int launcherWidth:
-        apps.count * root.theme.iconSize
-        + Math.max(0, apps.count - 1) * root.theme.dockGap
-
-    // What each icon launches, and which window belongs to it. appId is the key
-    // into the shell's window list (main.cpp). The editor runs kate rather than
-    // "foot -e nano" so it has its own appId: a terminal-only editor shares
-    // foot's appId and both icons light up for one window. iconName is a
-    // freedesktop icon-theme name, resolved by the shell's IconProvider; leave it
-    // empty when no icon exists (fuzzel ships none) and the icon shows the app's
-    // first letter instead.
-    ListModel {
-        id: apps
-        ListElement { name: "Terminal"; command: "foot"; appId: "foot"; iconName: "foot" }
-        ListElement { name: "Launcher"; command: "fuzzel"; appId: "fuzzel"; iconName: "" }
-        ListElement { name: "Editor"; command: "kate"; appId: "org.kde.kate"; iconName: "kate" }
-        ListElement { name: "Firefox"; command: "firefox"; appId: "firefox"; iconName: "firefox" }
-    }
+        apps.launchable.length * root.theme.iconSize
+        + Math.max(0, apps.launchable.length - 1) * root.theme.dockGap
 
     width: 2 * root.theme.dockPad + launcherWidth
     height: surfaceHeight
@@ -103,17 +91,21 @@ Window {
         spacing: root.theme.dockGap
 
         Repeater {
-            model: apps
+            model: apps.launchable
 
             // 아이콘 한 칸. 칸 높이가 아이콘보다 dockPad만큼 길어서, 점이 아이콘
             // 아래 여백에 놓인다 (Mojave 실측: 점은 독 바닥에서 3px 위).
             delegate: Item {
                 id: icon
                 required property int index
-                required property string name
-                required property string command
-                required property string appId
-                required property string iconName
+                required property var modelData
+
+                // modelData는 Apps.qml의 한 줄이다. 이름을 그대로 쓰면 아래
+                // 참조들이 그대로 살아 있으므로 지역 이름으로만 꺼낸다.
+                readonly property string name: modelData.name
+                readonly property string command: modelData.command
+                readonly property string appId: modelData.appId
+                readonly property string iconName: modelData.iconName
 
                 // A window of this app exists (visible or minimized alike).
                 readonly property bool running:

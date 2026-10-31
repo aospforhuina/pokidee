@@ -4,7 +4,9 @@ pragma ComponentBehavior: Bound
 //
 // 왼쪽은 앱 이름과 **앞에 있는 창의 실제 메뉴**, 오른쪽은 상태 아이콘과 시계.
 // 메뉴는 컴포지터가 "지금 앞에 있는 창의 메뉴가 어디 있는지"를 밀어주면
-// appMenu가 D-Bus로 읽어 온 것이다 (main.cpp의 AppMenu). 전부 커스텀 드로잉이다.
+// appMenu가 D-Bus로 읽어 온 것이다 (main.cpp의 AppMenu). 앞에 그런 앱이 없으면
+// (창이 없거나 foot처럼 메뉴가 없는 앱이면) 셸이 자기 데스크톱 메뉴를 든다 —
+// macOS의 파인더 자리다. 전부 커스텀 드로잉이다.
 //
 // 표면 높이: 컴포지터는 layer surface를 첫 commit에서만 configure하므로
 // (pokidee.c의 layer_surface_handle_commit) 메뉴가 열릴 때 표면을 늘릴 방법이
@@ -20,6 +22,7 @@ Window {
     id: root
 
     required property QtObject theme
+    required property QtObject apps
 
     // 화면 위쪽 전체 폭. 위/왼쪽/오른쪽을 모두 앵커해야 폭이 화면을 채운다.
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop
@@ -35,7 +38,66 @@ Window {
 
     height: root.theme.barHeight + root.theme.menuMaxHeight
 
-    readonly property var menus: appMenu.menus
+    // 앞에 메뉴를 내놓을 앱이 없으면 컴포지터가 빈 주소를 보낸다 — 창이 하나도
+    // 없을 때와, foot처럼 메뉴가 없는 앱이 앞에 있을 때 둘 다다.
+    //
+    // macOS는 그 자리에 **파인더**의 메뉴를 보여준다. 파인더가 그 자체로 앱이라
+    // 자기 메뉴를 내놓기 때문이다. 우리는 그 자리에 앱이 없으므로 셸이 자기
+    // 메뉴를 대신 든다 — 바가 비는 것보다 낫고, 항목도 실제로 동작한다.
+    // (셸이 D-Bus로 자기 주소를 만들어 물려받는 방법도 있지만, 자기 자신에게
+    // 왕복시킬 뿐이라 얻는 것이 없다.)
+    readonly property bool desktop: appMenu.service.length === 0
+    readonly property var menus: root.desktop ? root.desktopMenus : appMenu.menus
+
+    readonly property var desktopMenus: [
+        { label: "File", children: root.newWindowItems() },
+        { label: "Window", children: root.windowItems() }
+    ]
+
+    // File — 독이 띄우는 것과 같은 앱을 새 창으로 연다 (Apps.qml이 유일한 목록).
+    function newWindowItems() {
+        var items = [];
+        for (var i = 0; i < root.apps.launchable.length; ++i) {
+            var app = root.apps.launchable[i];
+            items.push({
+                label: "New " + app.name, enabled: true, visible: true, separator: false,
+                command: app.command, appId: ""
+            });
+        }
+        return items;
+    }
+
+    // Window — 지금 창이 있는 앱들. 누르면 그 창이 앞으로 온다.
+    // 하나도 없으면 회색 한 줄을 둔다: 빈 메뉴보다 "비어 있음"이 보이는 게 낫다.
+    function windowItems() {
+        var running = windows.runningApps;
+        if (running.length === 0) {
+            return [{ label: "No Windows", enabled: false, visible: true, separator: false,
+                command: "", appId: "" }];
+        }
+        var items = [];
+        for (var i = 0; i < running.length; ++i) {
+            items.push({
+                label: root.apps.nameFor(running[i]), enabled: true, visible: true,
+                separator: false, command: "", appId: running[i]
+            });
+        }
+        return items;
+    }
+
+    // 항목 하나를 실행한다. 앱이 내놓은 메뉴면 D-Bus로 그 앱에 알린다. 데스크톱
+    // 메뉴는 애초에 셸의 것이므로 여기서 직접 처리한다 — 그 항목에는 D-Bus로
+    // 보낼 주소가 없다.
+    function activate(item) {
+        if (!root.desktop) {
+            appMenu.click(item.id);
+        } else if ((item.command || "").length > 0) {
+            launcher.launch(item.command);
+        } else if ((item.appId || "").length > 0) {
+            windows.activateApp(item.appId);
+        }
+        root.openIndex = -1;
+    }
 
     // 지금 열려 있는 최상위 메뉴. -1이면 닫힘.
     property int openIndex: -1
@@ -300,8 +362,7 @@ Window {
                         enabled: !menuItem.modelData.separator && menuItem.modelData.enabled
 
                         onClicked: {
-                            appMenu.click(menuItem.modelData.id);
-                            root.openIndex = -1;
+                            root.activate(menuItem.modelData);
                         }
                     }
                 }
