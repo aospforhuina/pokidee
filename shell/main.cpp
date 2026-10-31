@@ -503,6 +503,13 @@ void AppMenu::registryGlobal(uint32_t name, const char *interface, uint32_t vers
 		m_appmenu = static_cast<pokidee_appmenu_v1 *>(
 			wl_registry_bind(m_registry, name, &pokidee_appmenu_v1_interface, 1));
 		pokidee_appmenu_v1_add_listener(m_appmenu, &menuListener, this);
+		// bind는 요청일 뿐이라 밀어내지 않으면 컴포지터에 닿지 않는다.
+		// dispatch가 끝나도 wayland-client는 자동 flush하지 않고 **다음**
+		// wl_display_dispatch 때 flush하는데, 그 dispatch는 fd가 readable일 때만
+		// 돈다. 컴포지터는 이 프로토콜로 우리에게 아무것도 보내지 않으므로
+		// (KDE appmenu에 이벤트가 없다) 그때가 오지 않아 요청이 큐에 갇힌다.
+		// WindowList가 이 함정을 피해가는 건 생성자에서 roundtrip을 하기 때문이다.
+		wl_display_flush(m_display);
 		qWarning("pokidee-shell: bound pokidee_appmenu_v1");
 	}
 }
