@@ -336,6 +336,37 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	appmenu_notify_active(server);
 }
 
+/* 아무 창도 앞에 없게 만든다 — 바탕화면을 눌렀을 때다.
+ *
+ * macOS에서 바탕화면을 누르면 파인더가 앞으로 나오고 메뉴바가 파인더의 메뉴로
+ * 바뀐다. 우리 셸은 그 자리에 자기 메뉴를 드는데(앞 창이 없으면 빈 주소를 받는다),
+ * 컴포지터가 포커스를 놓지 않으면 그 상태가 영영 오지 않는다 — 전에는 바탕화면을
+ * 눌러도 앞 창이 계속 포커스를 쥐고 있어서 메뉴가 그대로였다 (사용자 실측).
+ *
+ * focus_toplevel()로는 안 된다: 그 함수는 NULL을 받으면 아무 일도 하지 않고,
+ * 그 계약에 최소화 경로가 기대고 있다 (창을 숨기기 전에 포커스를 비우려고
+ * wlr_seat_keyboard_notify_clear_focus를 직접 부른다). */
+static void unfocus_toplevel(struct pokidee_server *server) {
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
+	/* 바탕화면을 여러 번 눌러도 할 일은 한 번뿐이다. */
+	if (prev_surface == NULL) {
+		return;
+	}
+	struct wlr_xdg_toplevel *prev_toplevel =
+		wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
+	if (prev_toplevel != NULL) {
+		/* 창은 살아 있고 자리도 그대로다 — "비활성"으로만 알린다. */
+		wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+		struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+		if (prev != NULL && prev->handle != NULL) {
+			wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
+		}
+	}
+	wlr_seat_keyboard_notify_clear_focus(seat);
+	appmenu_notify_active(server);
+}
+
 static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
 	/* Keyboard focus for a layer surface (top bar search, launcher, ...). */
 	struct wlr_seat *seat = layer_surface->server->seat;
@@ -963,7 +994,16 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 					layer->current.keyboard_interactive ==
 					ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND) {
 				focus_layer_surface(layer->data);
+			} else if (layer != NULL && layer->current.layer ==
+					ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+				/* 바탕화면을 눌렀다. 띠·독도 layer surface지만 그쪽을 눌렀다고
+				 * 포커스를 놓으면 안 된다 (macOS도 메뉴바를 눌러도 앞 앱은
+				 * 그대로다) — 그래서 배경 layer일 때만 놓는다. */
+				unfocus_toplevel(server);
 			}
+		} else {
+			/* 아무것도 안 그려진 자리 — 바탕화면과 같은 뜻이다. */
+			unfocus_toplevel(server);
 		}
 	}
 }
