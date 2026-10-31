@@ -8,6 +8,7 @@
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusVariant>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -679,8 +680,15 @@ void AppMenu::click(int id) {
 		QStringLiteral("com.canonical.dbusmenu"), QDBusConnection::sessionBus());
 	// 데이터는 빈 int32를 보낸다 — libdbusmenu도 GTK도 이걸 기대하고, 값이
 	// 필요한 앱은 자기 Event 구현에서 꺼내 쓴다.
+	//
+	// QVariant(0)을 그대로 넘기면 안 된다: 그러면 int32('i')가 실려 나가는데
+	// dbusmenu의 Event는 네 번째 인자가 **variant('v')**다. Qt의 D-Bus 슬롯
+	// 디스패치는 시그니처가 정확히 같아야 슬롯을 찾으므로 `Event(int, QString,
+	// int, uint)`는 `Event(int, QString, QDBusVariant, uint)`에 걸리지 않는다 —
+	// 앱에는 호출이 닿지만 "Could not find slot QDBusMenuAdaptor::Event"만 남고
+	// 메뉴 항목이 아무 일도 하지 않는다 (kate 실측).
 	iface.asyncCall(QStringLiteral("Event"), id, QStringLiteral("clicked"),
-		QVariant(0), 0u);
+		QDBusVariant(QVariant(0)), 0u);
 }
 
 // 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.
