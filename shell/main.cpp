@@ -687,8 +687,13 @@ void AppMenu::click(int id) {
 	// int, uint)`는 `Event(int, QString, QDBusVariant, uint)`에 걸리지 않는다 —
 	// 앱에는 호출이 닿지만 "Could not find slot QDBusMenuAdaptor::Event"만 남고
 	// 메뉴 항목이 아무 일도 하지 않는다 (kate 실측).
+	//
+	// fromValue로 한 번 더 감싸는 이유: asyncCall은 인자를 `QVariant(arg)`로
+	// **직접 생성**하므로 QDBusVariant에는 그 생성자가 없어 컴파일되지 않는다
+	// (qdbusabstractinterface.h:113). QVariant가 QDBusVariant를 담고 있으면
+	// typeToSignature가 "v"를 돌려주고 마샬러가 variant로 쓴다.
 	iface.asyncCall(QStringLiteral("Event"), id, QStringLiteral("clicked"),
-		QDBusVariant(QVariant(0)), 0u);
+		QVariant::fromValue(QDBusVariant(QVariant(0))), 0u);
 }
 
 // 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.

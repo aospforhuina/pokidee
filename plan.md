@@ -355,7 +355,9 @@ qt.dbus.integration: Could not find slot QDBusMenuAdaptor::Event
 ```
 
 증상은 "메뉴 항목을 눌러도 앱이 아무 반응이 없다"(kate의 File > Quit)였다.
-`QDBusVariant(QVariant(0))`으로 감싸 보낸다. Qt 어댑터의 실제 시그니처는
+`QVariant::fromValue(QDBusVariant(QVariant(0)))`으로 감싸 보낸다. `asyncCall`은
+인자를 `QVariant(arg)`로 **직접 생성**하므로 QDBusVariant를 그냥 넘기면 그것부터
+컴파일되지 않는다 (`qdbusabstractinterface.h:113`). Qt 어댑터의 실제 시그니처는
 `/usr/include/qt6/QtGui/6.*/QtGui/private/qdbusmenuadaptor_p.h`에 있다.
 로그가 셸 로그에 섞여 나오는 이유: 셸이 런처로 띄운 앱은 셸의 stdout/stderr를
 물려받아 `startDetached`여도 **같은 파일로** 출력한다 — `/tmp/dock.log`의 줄이
