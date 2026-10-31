@@ -19,6 +19,9 @@ QtObject {
     // 독과 데스크톱 메뉴가 함께 보는 앱 목록 (Apps.qml).
     property var apps: Qt.createComponent("Apps.qml").createObject(null)
     property var background: Qt.createComponent("Background.qml").createObject(null, { theme: theme })
+    // 애플로고 자리의 "Pokidee 정보"가 여는 패널. 숨은 채로 만들어 두고 메뉴가 켠다.
+    // TopBar보다 먼저 만들어야 한다 — 초기 프로퍼티로 넘기기 때문이다.
+    property var about: Qt.createComponent("About.qml").createObject(null, { theme: theme })
     property var dock: Qt.createComponent("Dock.qml").createObject(null, { theme: theme, apps: apps })
-    property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme, apps: apps })
+    property var topBar: Qt.createComponent("TopBar.qml").createObject(null, { theme: theme, apps: apps, about: about })
 }

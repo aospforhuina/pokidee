@@ -23,6 +23,8 @@ Window {
 
     required property QtObject theme
     required property QtObject apps
+    // "Pokidee 정보"가 띄우는 패널 (About.qml). 메뉴가 여는 것이라 참조를 들고 있다.
+    required property QtObject about
 
     // 화면 위쪽 전체 폭. 위/왼쪽/오른쪽을 모두 앵커해야 폭이 화면을 채운다.
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop
@@ -85,18 +87,57 @@ Window {
         return items;
     }
 
+    // 애플로고 자리 — macOS의  메뉴. 우리에게 실제로 있는 것만 둔다: 설정 패널도
+    // App Store도 없다. "Pokidee 정보"는 overlay layer surface 하나를 띄운다
+    // (About.qml) — 창 관리가 없으니 그게 macOS의 정보 창에 가장 가깝다.
+    //
+    // 로그아웃은 pkill이다. 셸이 컴포지터를 끝낼 통로가 아직 없어서다 — 컴포지터를
+    // 끝내는 건 지금 Alt+Escape뿐이다. 제대로 하려면 셸이 컴포지터에 요청을 보내는
+    // 인터페이스를 하나 더 만들어야 하는데, 그건 세션 관리라는 별개 작업이다.
+    // 재시작·종료는 polkit 정책이 allow_active=yes라 암호 없이 동작한다 (VM 확인).
+    readonly property var appleItems: [
+        { label: "Pokidee 정보", enabled: true, visible: true, separator: false,
+            action: "about" },
+        { label: "", enabled: false, visible: true, separator: true, action: "" },
+        { label: "잠자기", enabled: true, visible: true, separator: false,
+            action: "suspend" },
+        { label: "재시작…", enabled: true, visible: true, separator: false,
+            action: "reboot" },
+        { label: "시스템 종료…", enabled: true, visible: true, separator: false,
+            action: "poweroff" },
+        { label: "", enabled: false, visible: true, separator: true, action: "" },
+        { label: "로그아웃", enabled: true, visible: true, separator: false,
+            action: "logout" }
+    ]
+
+    function appleAction(action) {
+        if (action === "about") {
+            root.about.open();
+        } else if (action === "suspend") {
+            launcher.launch("systemctl suspend");
+        } else if (action === "reboot") {
+            launcher.launch("systemctl reboot");
+        } else if (action === "poweroff") {
+            launcher.launch("systemctl poweroff");
+        } else if (action === "logout") {
+            launcher.launch("pkill -x pokidee");
+        }
+    }
+
     // 항목 하나를 실행한다. 앱이 내놓은 메뉴면 D-Bus로 그 앱에 알린다. 데스크톱
-    // 메뉴는 애초에 셸의 것이므로 여기서 직접 처리한다 — 그 항목에는 D-Bus로
-    // 보낼 주소가 없다.
+    // 메뉴와 애플로고 자리 메뉴는 애초에 셸의 것이므로 여기서 직접 처리한다 —
+    // 그 항목들에는 D-Bus로 보낼 주소가 없다.
     function activate(item) {
-        if (!root.desktop) {
+        if (item.action !== undefined) {
+            root.appleAction(item.action);
+        } else if (!root.desktop) {
             appMenu.click(item.id);
         } else if ((item.command || "").length > 0) {
             launcher.launch(item.command);
         } else if ((item.appId || "").length > 0) {
             windows.activateApp(item.appId);
         }
-        root.openIndex = -1;
+        root.closeMenus();
     }
 
     // 지금 열려 있는 최상위 메뉴. -1이면 닫힘.
@@ -105,12 +146,40 @@ Window {
     // delegate는 밖에서 가리킬 수 없어서 열려 있는 동안만 유효한 값을 들고 있다.
     property real openX: 0
 
+    // 애플로고 자리(시스템 메뉴)가 열려 있는가. openIndex와 따로 두는 이유는 그
+    // 메뉴가 앱의 menus 목록 밖에 있기 때문이다. 둘은 서로 배타적이다.
+    property bool appleOpen: false
+
+    function closeMenus() {
+        root.openIndex = -1;
+        root.appleOpen = false;
+    }
+
+    // 제목을 눌렀다. 같은 것을 다시 누르면 닫고, 다른 것을 누르면 그쪽으로 옮긴다
+    // (macOS와 같다 — 사용자 확인).
+    function toggleMenu(x, index, apple) {
+        var same = apple ? root.appleOpen : (root.openIndex === index);
+        root.closeMenus();
+        if (same) {
+            return;
+        }
+        root.openX = x;
+        if (apple) {
+            root.appleOpen = true;
+        } else {
+            root.openIndex = index;
+        }
+    }
+
     // 지금 열려 있는 메뉴의 항목들. visible이 false인 것은 앱이 숨기라고 한 것이다.
     readonly property var openItems: {
-        if (root.openIndex < 0 || root.openIndex >= root.menus.length) {
-            return [];
+        var items = [];
+        if (root.appleOpen) {
+            items = root.appleItems;
+        } else if (root.openIndex >= 0 && root.openIndex < root.menus.length) {
+            items = root.menus[root.openIndex].children;
         }
-        return root.menus[root.openIndex].children.filter(function (item) {
+        return items.filter(function (item) {
             return item.visible;
         });
     }
@@ -128,27 +197,29 @@ Window {
     // 입력 영역 (main.cpp의 WindowMask). 닫혀 있으면 띠만, 열려 있으면 표면 전체 —
     // 메뉴 밖을 누르면 닫히는 게 macOS 동작이라 그 클릭도 우리가 받아야 한다.
     function updateMask() {
-        var masked = root.openIndex >= 0 ? root.height : root.theme.barHeight;
+        var open = root.openIndex >= 0 || root.appleOpen;
+        var masked = open ? root.height : root.theme.barHeight;
         windowMask.setRects(root, [Qt.rect(0, 0, root.width, masked)]);
     }
 
     Component.onCompleted: root.updateMask()
     onOpenIndexChanged: root.updateMask()
+    onAppleOpenChanged: root.updateMask()
 
     // 앱이 바뀌면 열려 있던 메뉴는 남의 것이다.
     Connections {
         target: appMenu
 
         function onMenuChanged() {
-            root.openIndex = -1;
+            root.closeMenus();
         }
     }
 
     // 메뉴가 열려 있을 때 그 밖을 누르면 닫는다. 띠와 드롭다운보다 아래에 깔린다.
     MouseArea {
         anchors.fill: parent
-        enabled: root.openIndex >= 0
-        onClicked: root.openIndex = -1
+        enabled: root.openIndex >= 0 || root.appleOpen
+        onClicked: root.closeMenus()
     }
 
     Rectangle {
@@ -168,14 +239,34 @@ Window {
             height: parent.height
             spacing: 0
 
-            Text {
-                text: "Pokidee"
+            // 애플로고 자리. 아이콘은 나중에 받기로 했으므로(사용자) 지금은 이름을
+            // 쓴다 — 자리와 동작이 먼저다. 아이콘이 오면 이 Text가 Image로 바뀐다.
+            Item {
+                id: appleTitle
+
                 height: parent.height
-                verticalAlignment: Text.AlignVCenter
-                color: root.theme.textPrimary
-                font.family: root.theme.fontFamily
-                font.pixelSize: root.theme.fontSize
-                font.bold: true
+                width: appleLabel.width + 2 * root.theme.menuTitlePad
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: root.appleOpen ? root.theme.menuHighlight : "transparent"
+                }
+
+                Text {
+                    id: appleLabel
+                    anchors.centerIn: parent
+                    text: "Pokidee"
+                    color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: root.theme.fontSize
+                    font.bold: true
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.toggleMenu(
+                        appleTitle.mapToItem(root.contentItem, 0, 0).x, -1, true)
+                }
             }
 
             Item {
@@ -219,14 +310,9 @@ Window {
                         MouseArea {
                             anchors.fill: parent
 
-                            onClicked: {
-                                if (root.openIndex === titleItem.index) {
-                                    root.openIndex = -1;
-                                    return;
-                                }
-                                root.openX = titleItem.mapToItem(root.contentItem, 0, 0).x;
-                                root.openIndex = titleItem.index;
-                            }
+                            onClicked: root.toggleMenu(
+                                titleItem.mapToItem(root.contentItem, 0, 0).x,
+                                titleItem.index, false)
                         }
                     }
                 }
@@ -279,7 +365,7 @@ Window {
     Item {
         id: dropdown
 
-        visible: root.openIndex >= 0
+        visible: root.openIndex >= 0 || root.appleOpen
         x: root.openX
         y: root.theme.barHeight
         width: root.theme.menuWidth
@@ -359,9 +445,16 @@ Window {
                         id: itemMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: !menuItem.modelData.separator && menuItem.modelData.enabled
 
+                        // 비활성 항목과 구분선도 클릭을 **삼킨다**. MouseArea를
+                        // 꺼 두면 클릭이 아래 깔린 닫기용 MouseArea로 내려가
+                        // 메뉴가 닫힌다 — macOS는 아무 일도 일어나지 않는다
+                        // (사용자 실측: 비활성 항목을 누르면 팝업이 사라졌다).
                         onClicked: {
+                            if (menuItem.modelData.separator
+                                    || !menuItem.modelData.enabled) {
+                                return;
+                            }
                             root.activate(menuItem.modelData);
                         }
                     }
