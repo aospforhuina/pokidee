@@ -62,23 +62,28 @@ QtObject {
     readonly property int labelGap: 8 // 독 위 모서리부터 풍선 아래까지
 
     // ---- 메뉴 드롭다운 ----
-    // ⚠️ 아래 값들은 실측이 아니다. 레퍼런스 스크린샷에 열린 메뉴가 없다.
+    // 값은 레퍼런스 실측이다 (refs/mojave/screenshots/findermenus.png, Finder File 메뉴).
+    // 픽셀에서 직접 잰 값이라 눈으로 고른 것과 다르다 — 특히 왼쪽 여백(22)과
+    // 구분선(전체 폭, 2px)은 눈으로는 알 수 없던 값이다.
     //
     // menuMaxHeight는 표면 높이를 정한다 — 컴포지터가 layer surface를 첫 commit
     // 에서만 configure하므로(pokidee.c의 layer_surface_handle_commit) 메뉴가
     // 열릴 때 표면을 늘릴 수 없다. 처음부터 이만큼 확보해 두고 입력만 마스크로
     // 좁힌다 (Dock이 라벨 띠를 확보해 두는 것과 같다). 이보다 긴 메뉴는 잘린다.
     readonly property int menuMaxHeight: 420
-    readonly property int menuItemHeight: 24
-    readonly property int menuWidth: 240
-    readonly property int menuPadV: 4   // 메뉴 상자의 위아래 여백
-    readonly property int menuPadH: 10  // 항목 글자의 좌우 여백
-    readonly property int menuTitlePad: 10 // 상단바의 메뉴 제목 좌우 여백
-    readonly property int menuRadius: 4
-    readonly property color menuSurface: "#2a2a2a"
-    readonly property color menuHighlight: "#0a63c9" // Mojave 선택색
-    readonly property color menuDisabled: "#7a7a7a"
-    readonly property color separator: "#454545"
+    readonly property int menuItemHeight: 19      // 실측: 글자 줄 간격
+    readonly property int menuSeparatorHeight: 12 // 실측: 구분선이 차지하는 칸
+    readonly property int menuSeparatorWidth: 2   // 실측
+    readonly property int menuWidth: 253          // 실측
+    readonly property int menuPadTop: 3           // 실측: 패널 위에서 첫 항목까지
+    readonly property int menuPadLeft: 22         // 실측: 항목 글자 왼쪽. 넉넉하다
+    readonly property int menuPadRight: 10        // 실측: 바로가기 오른쪽
+    readonly property int menuTitlePad: 10        // 실측: 상단바 제목 좌우 여백
+    readonly property int menuRadius: 6           // 실측: 아래 모서리에만
+    readonly property color menuSurface: "#373737"
+    readonly property color menuHighlight: "#034cda" // 실측 (선택된 제목·항목)
+    readonly property color menuDisabled: "#787878"  // 실측
+    readonly property color separator: "#5a5a5a"     // 실측
 
     // ---- 글자 ----
     // 셸 텍스트는 전부 이 패밀리로 그린다 (TopBar·Dock의 모든 Text).

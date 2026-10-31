@@ -53,9 +53,15 @@ Window {
         });
     }
 
-    readonly property int dropdownHeight: Math.min(
-        root.theme.menuMaxHeight,
-        root.openItems.length * root.theme.menuItemHeight + 2 * root.theme.menuPadV)
+    // 구분선은 항목보다 낮다 (실측 12 vs 19) — 그래서 세어서 더한다.
+    readonly property int dropdownHeight: {
+        var height = 2 * root.theme.menuPadTop;
+        for (var i = 0; i < root.openItems.length; ++i) {
+            height += root.openItems[i].separator
+                ? root.theme.menuSeparatorHeight : root.theme.menuItemHeight;
+        }
+        return Math.min(root.theme.menuMaxHeight, height);
+    }
 
     // 입력 영역 (main.cpp의 WindowMask). 닫혀 있으면 띠만, 열려 있으면 표면 전체 —
     // 메뉴 밖을 누르면 닫히는 게 macOS 동작이라 그 클릭도 우리가 받아야 한다.
@@ -206,8 +212,9 @@ Window {
         }
     }
 
-    // 드롭다운. 표면 아래쪽에 자리를 미리 잡아 두었으므로 띠 바로 밑에 그린다.
-    Rectangle {
+    // 드롭다운. 표면 아래쪽에 자리를 미리 잡아 두었으므로 띠에 틈 없이 붙는다
+    // (실측: 패널이 띠 바로 아래 y=22에서 시작한다).
+    Item {
         id: dropdown
 
         visible: root.openIndex >= 0
@@ -215,12 +222,30 @@ Window {
         y: root.theme.barHeight
         width: root.theme.menuWidth
         height: root.dropdownHeight
-        color: root.theme.menuSurface
-        radius: root.theme.menuRadius
+        // menuMaxHeight보다 긴 메뉴는 잘려야 한다 — 안 그러면 바탕 밖으로 글자가
+        // 흘러나와 바탕화면 위에 그려진다.
+        clip: true
+
+        // 바탕. 위는 띠에 붙어 각지고 아래만 둥글다 (실측). QML Rectangle은 네
+        // 모서리를 모두 둥글리므로, 위쪽에 남는 둥근 자리를 같은 색 사각형으로
+        // 덮는다 — 테두리가 없어 이음매가 보이지 않는다.
+        Rectangle {
+            anchors.fill: parent
+            color: root.theme.menuSurface
+            radius: root.theme.menuRadius
+        }
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: root.theme.menuRadius
+            color: root.theme.menuSurface
+        }
 
         Column {
             anchors.top: parent.top
-            anchors.topMargin: root.theme.menuPadV
+            anchors.topMargin: root.theme.menuPadTop
             anchors.left: parent.left
             anchors.right: parent.right
 
@@ -233,17 +258,16 @@ Window {
                     required property var modelData
 
                     width: dropdown.width
-                    height: root.theme.menuItemHeight
+                    height: menuItem.modelData.separator
+                        ? root.theme.menuSeparatorHeight : root.theme.menuItemHeight
 
-                    // 구분선도 항목 하나만큼 자리를 차지한다 (macOS와 같다).
+                    // 구분선은 패널 전체 폭이다 (실측) — 좌우로 들여쓰지 않는다.
                     Rectangle {
                         visible: menuItem.modelData.separator
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
-                        anchors.leftMargin: root.theme.menuPadH
                         anchors.right: parent.right
-                        anchors.rightMargin: root.theme.menuPadH
-                        height: 1
+                        height: root.theme.menuSeparatorWidth
                         color: root.theme.separator
                     }
 
@@ -257,9 +281,9 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
-                        anchors.leftMargin: root.theme.menuPadH
+                        anchors.leftMargin: root.theme.menuPadLeft
                         anchors.right: parent.right
-                        anchors.rightMargin: root.theme.menuPadH
+                        anchors.rightMargin: root.theme.menuPadRight
                         visible: !menuItem.modelData.separator
                         text: menuItem.modelData.label
                         elide: Text.ElideRight
