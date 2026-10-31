@@ -343,6 +343,24 @@ Qt는 리플라이 타입을 `arg >> item`으로 읽는데 `QDBusArgument`에는
 없다 (`qdbusargument.h:154`). 메시지에서 `QVariant`로 꺼내면 캐스트라서 문제가
 없다: `watcher->reply().arguments().at(1).value<QDBusArgument>()`.
 
+### 18. D-Bus 인자는 시그니처가 **정확히** 같아야 슬롯에 닿는다
+`dbusmenu.Event(i id, s eventId, v data, u timestamp)`의 네 번째는 **variant**다.
+`QVariant(0)`을 그대로 넘기면 int32('i')로 실려 나가고, Qt의 디스패치는
+`Event(int,QString,int,uint)`에 맞는 슬롯을 못 찾는다. 호출은 앱에 **도착하므로**
+보내는 쪽에는 아무 오류도 없고, 앱 로그에만 이게 남는다:
+
+```
+qt.dbus.integration: QDBusConnection: couldn't handle call to Event, no slot matched
+qt.dbus.integration: Could not find slot QDBusMenuAdaptor::Event
+```
+
+증상은 "메뉴 항목을 눌러도 앱이 아무 반응이 없다"(kate의 File > Quit)였다.
+`QDBusVariant(QVariant(0))`으로 감싸 보낸다. Qt 어댑터의 실제 시그니처는
+`/usr/include/qt6/QtGui/6.*/QtGui/private/qdbusmenuadaptor_p.h`에 있다.
+로그가 셸 로그에 섞여 나오는 이유: 셸이 런처로 띄운 앱은 셸의 stdout/stderr를
+물려받아 `startDetached`여도 **같은 파일로** 출력한다 — `/tmp/dock.log`의 줄이
+전부 셸 것이 아니다.
+
 ## 열려 있는 항목
 
 - Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 추정**,
