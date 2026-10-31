@@ -503,6 +503,7 @@ void AppMenu::registryGlobal(uint32_t name, const char *interface, uint32_t vers
 		m_appmenu = static_cast<pokidee_appmenu_v1 *>(
 			wl_registry_bind(m_registry, name, &pokidee_appmenu_v1_interface, 1));
 		pokidee_appmenu_v1_add_listener(m_appmenu, &menuListener, this);
+		qWarning("pokidee-shell: bound pokidee_appmenu_v1");
 	}
 }
 
@@ -524,6 +525,9 @@ void AppMenu::menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
 	AppMenu *self = static_cast<AppMenu *>(data);
 	self->m_service = QString::fromUtf8(serviceName);
 	self->m_objectPath = QString::fromUtf8(objectPath);
+	// 진단용. 여기서 직접 남긴다 — 시그널에 기대면 컴포지터가 bind 직후
+	// 보내는 첫 값을 연결 전에 받아 조용히 버릴 수 있다.
+	qWarning("pokidee-shell: menu -> service='%s' path='%s'", serviceName, objectPath);
 	emit self->menuChanged();
 }
 
@@ -631,12 +635,6 @@ int main(int argc, char *argv[]) {
 	engine.rootContext()->setContextProperty(QStringLiteral("windows"), &windows);
 	engine.rootContext()->setContextProperty(QStringLiteral("windowMask"), &windowMask);
 	engine.rootContext()->setContextProperty(QStringLiteral("appMenu"), &appMenu);
-
-	// 화면에 메뉴가 붙기 전까지는 주소가 오는지 로그로만 확인한다.
-	QObject::connect(&appMenu, &AppMenu::menuChanged, &appMenu, [&appMenu]() {
-		qInfo("pokidee-shell: menu -> service='%s' path='%s'",
-			qPrintable(appMenu.service()), qPrintable(appMenu.objectPath()));
-	});
 
 	const QString qmlPath = argc > 1
 		? QString::fromLocal8Bit(argv[1])

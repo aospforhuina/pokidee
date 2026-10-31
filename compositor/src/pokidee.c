@@ -2146,6 +2146,7 @@ static void appmenu_shell_send(struct pokidee_appmenu_shell *shell,
 		service = appmenu->service;
 		path = appmenu->path;
 	}
+	wlr_log(WLR_DEBUG, "appmenu: -> shell service='%s' path='%s'", service, path);
 	pokidee_appmenu_v1_send_menu_changed(shell->resource, service, path);
 }
 
@@ -2174,6 +2175,7 @@ static void appmenu_shell_bind(struct wl_client *client, void *data,
 		wl_client_post_no_memory(client);
 		return;
 	}
+	wlr_log(WLR_DEBUG, "appmenu: shell bound (v%u)", version);
 	struct pokidee_appmenu_shell *shell = calloc(1, sizeof(*shell));
 	shell->resource = resource;
 	wl_list_insert(&server->appmenu_shells, &shell->link);
