@@ -274,8 +274,10 @@ static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
 		bool hide_at_end);
 
 /* Defined with the appmenu code, but the focus changes here are what the shell
- * needs to hear about — the menu bar follows keyboard focus. */
+ * needs to hear about — the menu bar follows keyboard focus. Pairing is here for
+ * the same reason: focus is what puts a window on server->toplevels. */
 static void appmenu_notify_active(struct pokidee_server *server);
+static void appmenu_bind_window(struct pokidee_toplevel *toplevel);
 
 static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
@@ -330,6 +332,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 		wlr_seat_keyboard_notify_enter(seat, surface,
 			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
 	}
+	appmenu_bind_window(toplevel);
 	appmenu_notify_active(server);
 }
 
@@ -1741,10 +1744,6 @@ static void server_new_xdg_decoration(struct wl_listener *listener, void *data) 
 	decoration_apply_mode(decoration);
 }
 
-/* Defined next to the appmenu code, but needed here: a window appearing is what
- * lets an appmenu object that arrived early find its toplevel. */
-static void appmenu_bind_toplevel(struct pokidee_server *server,
-	struct pokidee_appmenu *appmenu);
 
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
@@ -1765,15 +1764,6 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		toplevel->scene_tree, xdg_toplevel->base);
 	xdg_toplevel->base->data = toplevel->surface_tree;
 	toplevel_titlebar_create(toplevel);
-
-	/* A client that sent appmenu create() before this window existed is still
-	 * waiting for it — see appmenu_bind_toplevel. */
-	struct pokidee_appmenu *appmenu;
-	wl_list_for_each(appmenu, &server->appmenus, link) {
-		if (appmenu->toplevel == NULL) {
-			appmenu_bind_toplevel(server, appmenu);
-		}
-	}
 
 	/* Advertise the window to the shell. wlroots only carries the state; every
 	 * field the shell sees is put there by us. */
@@ -1987,13 +1977,13 @@ static struct pokidee_toplevel *toplevel_for_surface(struct pokidee_server *serv
 	return NULL;
 }
 
-/* Pair an appmenu object with its window, from whichever side arrives second.
+/* Pair an appmenu object with its window, from the appmenu object's side.
  *
  * create() comes first, before the window exists: Qt sends it while the surface
  * still has no xdg_toplevel role (measured — the log shows role=xdg_surface with
- * a window count of zero). Pairing therefore cannot happen at create() time, and
- * doing it only when the window appears would miss clients that create the
- * object late. Both ends call this; the second one does the work. */
+ * a window count of zero), so this finds nothing then. It is worth calling
+ * anyway for the other order: a window that is already focused when a client
+ * finally names its menu. */
 static void appmenu_bind_toplevel(struct pokidee_server *server,
 		struct pokidee_appmenu *appmenu) {
 	if (appmenu->surface == NULL) {
@@ -2005,6 +1995,29 @@ static void appmenu_bind_toplevel(struct pokidee_server *server,
 	}
 	appmenu->toplevel = toplevel;
 	toplevel->appmenu = appmenu;
+}
+
+/* Pair a window with its appmenu object, from the window's side.
+ *
+ * This has to happen in focus_toplevel(): that is what puts a window on
+ * server->toplevels, so toplevel_for_surface() cannot find a window before it is
+ * focused. Pairing when the window is created therefore never worked — the list
+ * was still empty. The two orders end up here instead: an address that arrived
+ * before the window is picked up on the first focus, and a window that appears
+ * before the address is picked up by appmenu_bind_toplevel when set_address
+ * finally arrives. */
+static void appmenu_bind_window(struct pokidee_toplevel *toplevel) {
+	if (toplevel->appmenu != NULL) {
+		return;
+	}
+	struct pokidee_appmenu *appmenu;
+	wl_list_for_each(appmenu, &toplevel->server->appmenus, link) {
+		if (appmenu->surface == toplevel->xdg_toplevel->base->surface) {
+			appmenu->toplevel = toplevel;
+			toplevel->appmenu = appmenu;
+			return;
+		}
+	}
 }
 
 static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
