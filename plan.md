@@ -298,13 +298,64 @@ error: The following untracked working tree files would be overwritten by merge:
 추적 중이라 `git restore <경로>` 한 줄이면 복구된다. 증상이 "렌더가 깨졌다"처럼
 보여도 **먼저 `git status`를 본다.**
 
+### 13. KDE appmenu에는 **이벤트가 하나도 없다** — 그리고 registrar가 관문이다
+`org_kde_kwin_appmenu`는 전부 클라이언트→컴포지터다(매니저는 `create`, 오브젝트는
+`set_address`/`release`). 컴포지터는 주소를 **받아 저장**할 수는 있어도 그걸 셸에
+밀어줄 길이 프로토콜에 없다 — 그래서 `pokidee-appmenu-v1`을 따로 광고한다.
+이벤트를 둘로 나누지 않고 `menu_changed(service, path)` 하나로 둔 이유는, 포커스가
+없는 것과 주소를 아직 안 알린 것이 셸에게는 같은 일이라 선 위에서도 같아야 하기
+때문이다.
+
+더 중요한 것: **`com.canonical.AppMenu.Registrar`가 없으면 kate도 Firefox도
+`create`를 한 번도 보내지 않는다.** Qt는 `QGenericUnixTheme::createPlatformMenuBar()`
+에서 `isDBusGlobalMenuAvailable()`을, Firefox는 `DBusMenuBar::OnNameOwnerChanged()`에서
+이름 소유자를 먼저 확인하고 없으면 즉시 돌아간다. 컴포지터가 프로토콜을 광고하는
+것만으로는 부족하고, 셸이 그 이름을 점유해야 한다 (main.cpp의 `AppMenuRegistrar`).
+이건 계획에 없던 전제였다 — 앱이 왜 조용한지 로그로는 안 보인다.
+
+### 14. 개발 기계가 바뀌면 `push-logs.sh`의 주소도 바뀐다
+하드코딩된 주소는 **조용히 죽는다.** 예전 메인컴(`arch@100.118.148.101`)이 사라진
+뒤로 매 실행이 로그 전송에 실패했는데, 실패를 삼키고 있었고(`exit 0`) ConnectTimeout도
+없어서 TCP 타임아웃까지 매달렸다 — 증상은 "run.sh가 무응답"으로 보였다.
+지금은 `ubuntu@ubuntu.tail622efe.ts.net`(개발 기계)이고, VM에서 접속되는 것을
+확인했다. **주소를 의심하기 전에 "왜 아무것도 안 뜨지"를 먼저 묻는다.**
+
+### 15. wayland-client는 dispatch가 끝나도 flush하지 않는다
+셸이 `bound pokidee_appmenu_v1`을 찍었는데 컴포지터에는 bind 로그가 없었다.
+`wl_registry_bind`는 요청을 **큐에 넣을 뿐**이고, flush는 다음
+`wl_display_dispatch` 때 일어난다. 그 dispatch는 fd가 readable일 때만 도는데,
+컴포지터가 그 프로토콜로 아무것도 안 보내면 그때가 오지 않는다 — 요청이 영원히
+큐에 갇힌다. 생성자의 `wl_display_flush`는 `wl_display_get_registry` 요청만
+보낸다(registry 콜백은 그 뒤에 불린다).
+
+`WindowList`가 같은 패턴으로 멀쩡한 건 생성자에서 `wl_display_roundtrip`을 하기
+때문이다 — roundtrip은 flush와 dispatch를 같이 한다. **`WindowList`를 베꼈다고
+안전한 게 아니다.**
+
+### 16. 창은 **포커스를 받을 때** `server->toplevels`에 들어간다
+`wl_list_insert(&server->toplevels, ...)`는 `server_new_xdg_toplevel`이 아니라
+`focus_toplevel`에 있다. 그래서 창이 만들어지는 시점에 `toplevel_for_surface()`로
+창을 찾는 코드는 **항상 실패한다** (로그의 `windows=0`이 그 증거였다).
+appmenu 짝짓기는 그래서 `focus_toplevel`에서 한다 — 거기가 리스트에 들어간 직후다.
+
+### 17. `QDBusPendingReply<..., QDBusArgument>`는 컴파일되지 않는다
+Qt는 리플라이 타입을 `arg >> item`으로 읽는데 `QDBusArgument`에는 그 연산자가
+없다 (`qdbusargument.h:154`). 메시지에서 `QVariant`로 꺼내면 캐스트라서 문제가
+없다: `watcher->reply().arguments().at(1).value<QDBusArgument>()`.
+
 ## 열려 있는 항목
 
 - Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 추정**,
   크래시 두 건이 정리된 뒤에도 보이면 실제 렌더 문제로 조사
 - `push-logs.sh`가 꺼져 있는 `arch@100.118.148.101`을 가리킴 — 재지정 필요
+  (닫음 2026-10-31: 개발 기계는 우분투 상자다. `ubuntu@ubuntu.tail622efe.ts.net`으로
+  바꿨고, VM에서 두 주소 모두 접속되는 것을 확인했다 — 함정 #14)
 - 상단바 메뉴는 자리표시 상태 — M5에서 실제 동작 붙임
+  (닫음 2026-10-31: 앞에 있는 창의 실제 메뉴가 뜨고 항목 클릭이 앱에 전달된다.
+  함정 #13·#15·#16 참고)
 - `run.sh`가 pull 실패를 삼킨다 — 함정 #11, `exit 1`로 고칠 것
+  (닫음 2026-10-31: 단계마다 실패하면 멈추고 이유를 화면에 남긴다. pipefail로
+  바꿔 빌드 출력도 화면에 흘린다)
 - Dock 아이콘 호버 라벨의 색·크기는 **실측이 아니다** — 레퍼런스 스크린샷에 라벨이
   찍혀 있지 않다(VM이 확대·라벨을 꺼둔 상태로 찍혔다). `Theme.qml`에 그렇게 적어 뒀다
 - `Alt+F9`/`Alt+F10`/`Alt+F2` 동작 — **아직 화면 확인 전** (키보드는 사용자만 볼 수
