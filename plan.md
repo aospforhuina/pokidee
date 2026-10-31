@@ -63,6 +63,35 @@ coredumpctl dump <PID> | strings | grep -iE "assert|pokidee\.c"
 tr '\0' '\n' < /proc/$(pgrep -x kate | head -1)/environ | grep QT_WAYLAND
 ```
 
+### 개발 기계에서 미리 걸러낼 수 있는 것 (2026-10-31, Qt6 설치 후)
+
+개발 기계에도 Qt6 6.4가 깔려서 **커밋하기 전에 컴파일까지 해볼 수 있다.** 다만
+VM은 6.12라 버전이 다르다 — 여기서 통과해도 VM에서 깨질 수 있고, 그 반대도 있다
+(`pragma ComponentBehavior`는 6.5+, VM에서만 유효).
+
+```sh
+# 셸·픽스처 컴파일 (컴포지터는 못 한다 — wlroots 0.20.2가 우분투에 없다)
+make -C shell && make -C tools/menufixture
+
+# QML 문법만 (import를 못 찾으므로 의미 검사는 안 된다)
+qmlformat shell/TopBar.qml > /dev/null
+```
+
+**의미 검사(qmllint)는 VM에서 한다** — 개발 기계에 QtQuick QML 모듈이 없어서
+(`/usr/lib/x86_64-linux-gnu/qt6/qml/`가 비어 있다) 모든 타입이 "not found"가 된다.
+VM에는 `QtQuick`과 `org.kde.layershell`이 다 있으므로 제대로 나온다:
+
+```sh
+ssh arch@arch.tail622efe.ts.net \
+  'cd ~/pokidee/shell && /usr/lib/qt6/bin/qmllint -I /usr/lib/qt6/qml *.qml'
+```
+
+**기준선: 경고 92개** (`missing-property` 85 + `unqualified` 7). `theme`·`apps`가
+`QtObject` 타입이라 `theme.iconSize` 같은 게 전부 `missing-property`로 뜨고,
+`unqualified`는 컨텍스트 프로퍼티(`windowMask`, `launcher`, `windows`, `appMenu`)를
+안 쓰는 데서 나온다 — **둘 다 이 코드베이스의 의도된 패턴이라 정상이다.**
+새 종류의 경고가 나오면 그게 진짜다.
+
 ## 환경 사실 (실측)
 
 - pkg-config 이름은 **`wlroots-0.20`** (`wlroots` 아님)
@@ -449,6 +478,24 @@ qt.dbus.integration: Could not find slot QDBusMenuAdaptor::Event
 로그가 셸 로그에 섞여 나오는 이유: 셸이 런처로 띄운 앱은 셸의 stdout/stderr를
 물려받아 `startDetached`여도 **같은 파일로** 출력한다 — `/tmp/dock.log`의 줄이
 전부 셸 것이 아니다.
+
+### 19. 다른 Qt로 만든 빌드 잔재가 남아 있으면 로컬 빌드가 엉뚱한 곳에서 죽는다
+
+개발 기계에 Qt6를 깔고 셸을 컴파일했더니 이 오류로 멈췄다:
+
+```
+main.moc:11:10: fatal error: QtCore/qtmochelpers.h: No such file or directory
+```
+
+`qtmochelpers.h`는 Qt 6.4의 `qt6-base-dev`에 **없다**. 원인은 헤더가 아니라
+**`shell/main.moc`이 저장소에 남아 있던 것**이다 — 2026-10-12에 더 새 moc(6.12,
+VM 쪽 Qt)로 만들어 둔 산출물이 `.gitignore`에 가려 눈에 안 띄었고, `#include
+"main.moc"`은 **자기 디렉터리를 먼저** 보므로 내가 만든 moc 대신 그게 잡혔다.
+`.o`·`pokidee-shell`·프로토콜 스텁도 같이 남아 있었다.
+
+`make`는 `.cpp`보다 `.moc`이 새로우면 다시 만들지 않으므로, 빌드 잔재를 다른
+Qt/다른 기계에서 가져오면 계속 깨진다. 증상이 "헤더가 없다"로 나와서 헤더를
+찾아 헤매게 된다 — **`make clean`이 먼저다.**
 
 ## 열려 있는 항목
 
