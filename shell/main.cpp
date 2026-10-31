@@ -6,8 +6,8 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -636,15 +636,26 @@ void AppMenu::refreshMenu() {
 			return;
 		}
 
-		QDBusPendingReply<quint32, QDBusArgument> reply = *watcher;
-		if (reply.isError()) {
+		// QDBusPendingReply<..., QDBusArgument>로 받을 수 없다 — Qt는 리플라이
+		// 타입을 `arg >> item`으로 읽는데 QDBusArgument에는 그 연산자가 없다.
+		// 메시지에서 QVariant로 꺼내면 캐스트라서 문제가 없다.
+		const QDBusMessage reply = watcher->reply();
+		if (reply.type() == QDBusMessage::ErrorMessage) {
 			qWarning("pokidee-shell: GetLayout 실패: %s",
-				qPrintable(reply.error().message()));
+				qPrintable(reply.errorMessage()));
 			setMenus(QVariantList());
 			return;
 		}
 
-		QVariantList root = readMenuItem(reply.argumentAt<1>())
+		const QVariantList args = reply.arguments();
+		if (args.size() < 2) {
+			qWarning("pokidee-shell: GetLayout 응답이 이상하다 (%d개 인자)",
+				static_cast<int>(args.size()));
+			setMenus(QVariantList());
+			return;
+		}
+
+		QVariantList root = readMenuItem(args.at(1).value<QDBusArgument>())
 			.value(QStringLiteral("children")).toList();
 		qWarning("pokidee-shell: 메뉴 %d개", static_cast<int>(root.size()));
 		setMenus(root);
