@@ -40,8 +40,8 @@ Window {
 
     // 라벨 띠를 입력 영역에서 뺀다 — 표면은 거기까지 그리지만 입력은 독 부분만
     // 받는다. QML에는 QRegion이 없어서 창을 C++로 넘긴다 (main.cpp의 WindowMask).
-    Component.onCompleted: windowMask.setRect(root, 0, root.labelArea,
-        root.width, root.reservedHeight)
+    Component.onCompleted: windowMask.setRects(root,
+        [Qt.rect(0, root.labelArea, root.width, root.reservedHeight)])
 
     // 독이 차지하는 높이. 위아래 여백이 같고, 아래는 화면 바닥에 바로 붙는다
     // (Mojave 실측: 독 바닥과 화면 바닥 사이에 틈이 없다).

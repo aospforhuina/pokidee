@@ -70,15 +70,24 @@ class WindowMask : public QObject {
 public:
 	using QObject::QObject;
 
-	// 창의 입력 영역을 지정한 사각형으로 좁힌다. 좌표는 창 기준이다.
-	Q_INVOKABLE void setRect(QQuickWindow *window, int x, int y, int width, int height) {
+	// 창의 입력 영역을 지정한 사각형들로 좁힌다. 좌표는 창 기준이다.
+	//
+	// 하나로는 안 되는 창이 있다. 상단바는 평소엔 띠에서만 입력을 받지만 메뉴가
+	// 열리면 표면 전체를 받아야 한다 — 메뉴 밖을 누르면 닫히는 게 macOS 동작이라
+	// 그 클릭을 우리가 받아야 하기 때문이다. 사각형을 여러 개 주면 합집합이
+	// 입력 영역이 된다.
+	Q_INVOKABLE void setRects(QQuickWindow *window, const QVariantList &rects) {
 		if (window == nullptr) {
 			return;
 		}
 		// 플랫폼 창이 없으면 setMask는 조용히 무시된다. create()는 이미 있으면
 		// 아무것도 하지 않는다.
 		window->create();
-		window->setMask(QRegion(x, y, width, height));
+		QRegion region;
+		for (const QVariant &rect : rects) {
+			region += rect.toRect();
+		}
+		window->setMask(region);
 	}
 };
 

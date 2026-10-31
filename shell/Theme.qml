@@ -61,6 +61,25 @@ QtObject {
     readonly property int labelFontSize: 12
     readonly property int labelGap: 8 // 독 위 모서리부터 풍선 아래까지
 
+    // ---- 메뉴 드롭다운 ----
+    // ⚠️ 아래 값들은 실측이 아니다. 레퍼런스 스크린샷에 열린 메뉴가 없다.
+    //
+    // menuMaxHeight는 표면 높이를 정한다 — 컴포지터가 layer surface를 첫 commit
+    // 에서만 configure하므로(pokidee.c의 layer_surface_handle_commit) 메뉴가
+    // 열릴 때 표면을 늘릴 수 없다. 처음부터 이만큼 확보해 두고 입력만 마스크로
+    // 좁힌다 (Dock이 라벨 띠를 확보해 두는 것과 같다). 이보다 긴 메뉴는 잘린다.
+    readonly property int menuMaxHeight: 420
+    readonly property int menuItemHeight: 24
+    readonly property int menuWidth: 240
+    readonly property int menuPadV: 4   // 메뉴 상자의 위아래 여백
+    readonly property int menuPadH: 10  // 항목 글자의 좌우 여백
+    readonly property int menuTitlePad: 10 // 상단바의 메뉴 제목 좌우 여백
+    readonly property int menuRadius: 4
+    readonly property color menuSurface: "#2a2a2a"
+    readonly property color menuHighlight: "#0a63c9" // Mojave 선택색
+    readonly property color menuDisabled: "#7a7a7a"
+    readonly property color separator: "#454545"
+
     // ---- 글자 ----
     // 셸 텍스트는 전부 이 패밀리로 그린다 (TopBar·Dock의 모든 Text).
     //
