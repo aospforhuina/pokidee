@@ -42,6 +42,11 @@ static QAction *logged(QMenu *menu, const QString &menuName, const QString &text
 }
 
 int main(int argc, char **argv) {
+	// 첫 줄은 QApplication보다 **먼저** 남긴다. 로그 파일이 통째로 없는 것과
+	// "떴다가 죽었다"를 가르기 위해서다 — Wayland 연결이 안 되면 QApplication이
+	// abort하므로, 그 뒤에 적으면 둘이 똑같이 "파일 없음"으로 보인다.
+	note(QStringLiteral("--- menufixture 시작 ---"));
+
 	QApplication app(argc, argv);
 
 	QMainWindow window;
@@ -49,7 +54,6 @@ int main(int argc, char **argv) {
 	window.resize(560, 320);
 
 	QMenuBar *bar = window.menuBar();
-	note(QStringLiteral("--- menufixture 시작 ---"));
 
 	// ---- File: 니모닉·서브메뉴·구분선·비활성·숨김·런타임 변경 ----
 	QMenu *file = bar->addMenu(QStringLiteral("&File"));
@@ -97,5 +101,8 @@ int main(int argc, char **argv) {
 	}
 
 	window.show();
+	// 여기까지 왔으면 창이 떴다는 뜻이다. 위 줄과 이 줄 사이에서 죽었는지도
+	// 로그만 보고 알 수 있다.
+	note(QStringLiteral("창을 띄웠다 — 메뉴 항목을 눌러 보라"));
 	return app.exec();
 }
