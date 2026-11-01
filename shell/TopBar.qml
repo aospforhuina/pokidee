@@ -426,6 +426,20 @@ Window {
                             ? root.theme.menuHighlight : "transparent"
                     }
 
+                    // 체크 표시. macOS는 항목 글자 왼쪽 여백에 그린다 — 우리도
+                    // 글자가 menuPadLeft만큼 들여쓰여 있어 그 자리가 비어 있다.
+                    // 라디오는 채운 점이다 (macOS와 같다).
+                    Text {
+                        visible: menuItem.modelData.checked === true
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: root.theme.menuPadLeft / 2
+                        text: menuItem.modelData.radio ? "•" : "✓"
+                        color: root.theme.textPrimary
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: root.theme.fontSize
+                    }
+
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left

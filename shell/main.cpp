@@ -456,6 +456,13 @@ static QVariantMap readMenuItem(const QDBusArgument &arg) {
 			? props.value(QStringLiteral("visible")).toBool() : true;
 	item[QStringLiteral("separator")] =
 		props.value(QStringLiteral("type")).toString() == QLatin1String("separator");
+	// 체크 표시. dbusmenu는 toggle-type("checkmark"/"radio"/없음)과 toggle-state
+	// (0/1)로 알린다 — 둘 다 빠뜨리면 체크 항목이 그냥 보통 항목으로 보인다
+	// (사용자 실측: 픽스처의 Checkable에 표시가 안 떴다).
+	item[QStringLiteral("checked")] =
+		props.value(QStringLiteral("toggle-state")).toInt() == 1;
+	item[QStringLiteral("radio")] =
+		props.value(QStringLiteral("toggle-type")).toString() == QLatin1String("radio");
 	item[QStringLiteral("children")] = items;
 	return item;
 }
