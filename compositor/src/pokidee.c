@@ -336,34 +336,42 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	appmenu_notify_active(server);
 }
 
-/* 아무 창도 앞에 없게 만든다 — 바탕화면을 눌렀을 때다.
+/* 앞에 아무 창도 없게 만든다 — 바탕화면을 눌렀을 때, 창이 닫혔을 때, 마지막
+ * 창을 최소화했을 때다.
  *
  * macOS에서 바탕화면을 누르면 파인더가 앞으로 나오고 메뉴바가 파인더의 메뉴로
  * 바뀐다. 우리 셸은 그 자리에 자기 메뉴를 드는데(앞 창이 없으면 빈 주소를 받는다),
  * 컴포지터가 포커스를 놓지 않으면 그 상태가 영영 오지 않는다 — 전에는 바탕화면을
  * 눌러도 앞 창이 계속 포커스를 쥐고 있어서 메뉴가 그대로였다 (사용자 실측).
  *
- * focus_toplevel()로는 안 된다: 그 함수는 NULL을 받으면 아무 일도 하지 않고,
- * 그 계약에 최소화 경로가 기대고 있다 (창을 숨기기 전에 포커스를 비우려고
- * wlr_seat_keyboard_notify_clear_focus를 직접 부른다). */
+ * 이 셋을 한 함수로 모은 이유: 놓는 일은 늘 "비활성으로 표시 + 키보드 포커스
+ * 비우기 + 셸에 알리기" 세 가지인데, 손으로 적으면 마지막 것을 빠뜨린다.
+ * 창이 닫힐 때가 그랬다 — 파이어폭스를 X로 닫으면 그 메뉴가 메뉴바에 그대로
+ * 남았다 (사용자 실측).
+ *
+ * focus_toplevel()로는 안 된다: 그 함수는 NULL을 받으면 아무 일도 하지 않는다. */
 static void unfocus_toplevel(struct pokidee_server *server) {
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
-	/* 바탕화면을 여러 번 눌러도 할 일은 한 번뿐이다. */
-	if (prev_surface == NULL) {
-		return;
-	}
-	struct wlr_xdg_toplevel *prev_toplevel =
-		wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
-	if (prev_toplevel != NULL) {
-		/* 창은 살아 있고 자리도 그대로다 — "비활성"으로만 알린다. */
-		wlr_xdg_toplevel_set_activated(prev_toplevel, false);
-		struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
-		if (prev != NULL && prev->handle != NULL) {
-			wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
+	if (prev_surface != NULL) {
+		struct wlr_xdg_toplevel *prev_toplevel =
+			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
+		if (prev_toplevel != NULL) {
+			/* 창은 살아 있고 자리도 그대로다 — "비활성"으로만 알린다. */
+			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			if (prev != NULL && prev->handle != NULL) {
+				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
+			}
 		}
+		wlr_seat_keyboard_notify_clear_focus(seat);
 	}
-	wlr_seat_keyboard_notify_clear_focus(seat);
+	/* 포커스가 이미 비어 있어도 알린다. 이 함수를 부르는 뜻이 "이제 앞에
+	 * 아무것도 없다"를 셸에 반영하는 것인데, 창이 방금 닫힌 경우에는 키보드
+	 * 포커스가 이미 비어 있어서(표면이 사라지면 wlroots가 비운다) 여기서
+	 * 돌아가 버리면 셸이 방금 닫힌 창의 메뉴를 그대로 들고 있게 된다.
+	 * 그 상태에서는 바탕화면을 눌러도 이 함수가 또 돌아가므로 영영 안 바뀐다
+	 * (사용자 실측: 파이어폭스를 X로 닫으면 메뉴가 그대로 남았다). */
 	appmenu_notify_active(server);
 }
 
@@ -1180,6 +1188,24 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		reset_cursor_mode(toplevel->server);
 	}
 
+	/* X 버튼으로 창을 닫으면 unmap이 먼저 온다. 이 창의 메뉴를 셸이 아직
+	 * 들고 있다면 놓아야 한다 — 안 그러면 방금 닫힌 창의 메뉴가 메뉴바에
+	 * 그대로 남는다 (사용자 실측: 파이어폭스).
+	 *
+	 * 두 경우를 다 본다: 포커스가 아직 이 창에 있을 때(아래 첫 줄), 그리고
+	 * 이미 비어 있을 때(둘째 줄)다. 표면이 사라지면 wlroots가 키보드 포커스를
+	 * 먼저 비울 수 있고, 그때는 focused_toplevel()이 NULL이라 첫 줄만으로는
+	 * 놓친다. 포커스가 **다른 창**에 있으면 부르지 않는다 — 그 창까지 놓아
+	 * 버린다. 비어 있을 때 부르는 것은 안전하다: prev_surface가 NULL이라
+	 * 셸에 "앞에 아무것도 없다"를 다시 알릴 뿐이다.
+	 *
+	 * unfocus_toplevel()이 먼저다: 그 안의 toplevel_from_xdg()가 이 목록을
+	 * 뒤져서 이 창의 foreign 핸들을 찾는다. */
+	struct wlr_seat *seat = toplevel->server->seat;
+	if (seat->keyboard_state.focused_surface == NULL ||
+			focused_toplevel(toplevel->server) == toplevel) {
+		unfocus_toplevel(toplevel->server);
+	}
 	wl_list_remove(&toplevel->link);
 }
 
@@ -1626,13 +1652,11 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 				next = tl;
 			}
 		}
-		/* Clear first: focus_toplevel() would no-op on the surface that is
-		 * still the focused one, and we are about to hide it. */
-		wlr_seat_keyboard_notify_clear_focus(seat);
-		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, false);
-		if (toplevel->handle != NULL) {
-			wlr_foreign_toplevel_handle_v1_set_activated(toplevel->handle, false);
-		}
+		/* 놓는 일은 unfocus_toplevel()이 한다 — 같은 일을 세 곳에서
+		 * 손으로 적으면 셸에 알리는 것을 또 빠뜨린다 (닫힐 때가 그랬다).
+		 * 놓은 뒤에야 다음 창을 올린다: focus_toplevel()은 지금 포커스된
+		 * 표면을 보고 물러나므로 순서가 뒤집히면 아무 일도 안 일어난다. */
+		unfocus_toplevel(server);
 		if (next != NULL) {
 			focus_toplevel(next);
 		}
