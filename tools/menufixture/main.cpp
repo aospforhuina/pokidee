@@ -18,8 +18,13 @@
 // WAYLAND_DISPLAY를 물려주므로(session.sh가 띄운 셸과, 그 셸이 띄운 앱들),
 // tty나 SSH의 셸에서 그냥 실행하면 Qt가 Wayland를 못 찾고 xcb로 갔다가 죽는다:
 //
-//   XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland
-//   ./tools/menufixture/menufixture   (앞 줄 환경 변수와 함께, 한 줄로)
+//   export XDG_RUNTIME_DIR=/run/user/1000
+//   export WAYLAND_DISPLAY=wayland-0
+//   export QT_QPA_PLATFORM=wayland
+//   ./tools/menufixture/menufixture
+//
+// export를 꼭 붙인다. `A=b C=d`처럼 값만 적은 줄은 **그 셸의 변수**가 될 뿐
+// 자식에게 물려지지 않아서, 다음 줄에서 또 xcb로 갔다가 죽는다 (실측).
 //
 // (소켓 이름은 `ls /run/user/1000/wayland-*`로 확인한다. 컴포지터는
 // wl_display_add_socket_auto라 보통 wayland-0이지만 이미 쓰이면 -1이 된다.)
