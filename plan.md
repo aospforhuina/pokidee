@@ -73,24 +73,33 @@ VM은 6.12라 버전이 다르다 — 여기서 통과해도 VM에서 깨질 수
 # 셸·픽스처 컴파일 (컴포지터는 못 한다 — wlroots 0.20.2가 우분투에 없다)
 make -C shell && make -C tools/menufixture
 
-# QML 문법만 (import를 못 찾으므로 의미 검사는 안 된다)
+# QML 문법만 볼 때 (import와 무관하게 파싱은 한다)
 qmlformat shell/TopBar.qml > /dev/null
+
+# QML 의미 검사 — LayerShell만 못 읽는다 (아래 표 참고)
+qmllint -I /usr/lib/x86_64-linux-gnu/qt6/qml shell/*.qml
 ```
 
-**의미 검사(qmllint)는 VM에서 한다** — 개발 기계에 QtQuick QML 모듈이 없어서
-(`/usr/lib/x86_64-linux-gnu/qt6/qml/`가 비어 있다) 모든 타입이 "not found"가 된다.
-VM에는 `QtQuick`과 `org.kde.layershell`이 다 있으므로 제대로 나온다:
+**의미 검사(qmllint)도 개발 기계에서 돌지만 LayerShell을 못 읽는다** — 우분투에는
+`org.kde.layershell`이 없어서(그건 KDE의 layer-shell-qt다) 그 줄마다 경고가 하나씩
+더 붙는다. 실제로 나오는 경고는 세 가지뿐이고 **전부 정상이다**:
+
+| 종류 | 개수 | 뜻 |
+|---|---|---|
+| `Property "X" not found on type "QObject"` | 88 | `theme`·`apps`가 `QtObject` 타입이라 나온다 |
+| `Unqualified access` | 20 | 컨텍스트 프로퍼티(`windowMask`·`launcher`·`windows`·`appMenu`)와 LayerShell 줄 |
+| `no property "layer" exists` / `LayerShell is not resolved` | 18 | LayerShell 모듈이 없어서 |
+
+**VM에는 둘 다 있으므로 LayerShell 줄까지 검사된다** — 새 QML을 크게 고쳤을 때만
+VM에서 한 번 더 돌린다:
 
 ```sh
 ssh arch@arch.tail622efe.ts.net \
   'cd ~/pokidee/shell && /usr/lib/qt6/bin/qmllint -I /usr/lib/qt6/qml *.qml'
 ```
 
-**기준선: 경고 92개** (`missing-property` 85 + `unqualified` 7). `theme`·`apps`가
-`QtObject` 타입이라 `theme.iconSize` 같은 게 전부 `missing-property`로 뜨고,
-`unqualified`는 컨텍스트 프로퍼티(`windowMask`, `launcher`, `windows`, `appMenu`)를
-안 쓰는 데서 나온다 — **둘 다 이 코드베이스의 의도된 패턴이라 정상이다.**
-새 종류의 경고가 나오면 그게 진짜다.
+**기준선(VM, 7ec05b6): 경고 92개** (`missing-property` 85 + `unqualified` 7).
+**새 종류의 경고가 나오면 그게 진짜다.**
 
 ## 환경 사실 (실측)
 
