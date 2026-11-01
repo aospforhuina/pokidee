@@ -321,6 +321,7 @@ kate가 아무 반응이 없다는 것 말고는 알 길이 없었다 — 함정
 | 증상 | 원인 | 커밋 |
 |---|---|---|
 | `Checkable`에 체크 표시가 안 뜬다 | `readMenuItem`이 `toggle-type`/`toggle-state`를 안 읽었다 | `a103cc6` |
+| 체크 표시가 포커스를 옮겼다 와야 나타난다 | 메뉴를 열 때 다시 읽지 않았다 (함정 #21) | `3ed667c` |
 | View 30개가 22개쯤에서 어설프게 잘린다 | `dropdownHeight`의 `min()`이 항목 중간을 잘랐다 | `718fde1` |
 
 `Add Item`을 누르면 메뉴가 닫히고 다시 열면 항목이 있는 것은 **정상**이다 —
@@ -566,6 +567,22 @@ if (seat->keyboard_state.focused_surface == NULL ||
 
 그리고 창이 닫히는 자리에서는 **`wl_list_remove`보다 먼저** 불러야 한다 —
 `toplevel_from_xdg()`가 그 목록을 뒤져 foreign 핸들을 찾는다.
+
+### 21. dbusmenu에서 항목이 바뀌었다고 다 LayoutUpdated가 오지는 않는다
+
+체크 항목을 눌러도 셸 화면에 체크 표시가 안 생겼다. 앱 안에서는 토글이 정상이라
+(포커스를 옮겼다 돌아오면 표시가 생겼다) 남은 것은 **셸이 언제 다시 읽는가**였다.
+
+셸은 주소가 바뀌거나(포커스 이동) `LayoutUpdated`가 왔을 때만 다시 읽었다.
+그런데 com.canonical.dbusmenu에는 속성 변화만 알리는 `ItemsPropertiesUpdated`
+(`a(ia{sv})` 두 개)가 따로 있고, **Qt의 `QDBusMenuAdaptor`는 체크 토글에 그쪽을
+보낸다** — 그러면 셸이 듣지 않으니 옛 목록을 계속 보여준다.
+
+고친 방법은 신호를 더 듣는 게 아니라 **메뉴를 열 때마다 `GetLayout`을 다시
+부르는 것**이다 (`AppMenu::refresh()`, TopBar의 `toggleMenu`). 어떤 신호를 보내는
+앱이든 결과가 같고, dbusmenu에서 원래 메뉴를 열 때 하도록 되어 있는 일이기도 하다
+(그래서 `AboutToShow`라는 요청이 따로 있다). 신호를 하나씩 따라가는 방식은
+앱마다 다른 것을 또 놓친다.
 
 ## 열려 있는 항목
 
