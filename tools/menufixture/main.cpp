@@ -13,7 +13,16 @@
 // org_kde_kwin_appmenu로 주소까지 알린다 — kate와 완전히 같은 경로를 탄다.
 //
 // 빌드: make -C tools/menufixture
-// 실행: 세션 안에서 ./tools/menufixture/menufixture
+//
+// 실행: **컴포지터의 환경 변수를 직접 줘야 한다.** 컴포지터는 자기 자식에게만
+// WAYLAND_DISPLAY를 물려주므로(session.sh가 띄운 셸과, 그 셸이 띄운 앱들),
+// tty나 SSH의 셸에서 그냥 실행하면 Qt가 Wayland를 못 찾고 xcb로 갔다가 죽는다:
+//
+//   XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland \
+//       ./tools/menufixture/menufixture
+//
+// (소켓 이름은 `ls /run/user/1000/wayland-*`로 확인한다. 컴포지터는
+// wl_display_add_socket_auto라 보통 wayland-0이지만 이미 쓰이면 -1이 된다.)
 #include <QAction>
 #include <QApplication>
 #include <QFile>
