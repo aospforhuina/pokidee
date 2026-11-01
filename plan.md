@@ -575,8 +575,14 @@ if (seat->keyboard_state.focused_surface == NULL ||
 
 셸은 주소가 바뀌거나(포커스 이동) `LayoutUpdated`가 왔을 때만 다시 읽었다.
 그런데 com.canonical.dbusmenu에는 속성 변화만 알리는 `ItemsPropertiesUpdated`
-(`a(ia{sv})` 두 개)가 따로 있고, **Qt의 `QDBusMenuAdaptor`는 체크 토글에 그쪽을
-보낸다** — 그러면 셸이 듣지 않으니 옛 목록을 계속 보여준다.
+(`a(ia{sv})` 두 개)가 따로 있다 — 체크 토글은 그쪽으로만 올 수 있고, 그러면 셸이
+듣지 않으니 옛 목록을 계속 보여준다.
+
+**확인한 것과 추측을 가른다:** "셸이 다시 읽지 않아서 화면이 낡았다"는 확인했다
+(포커스를 옮기면 나타났다 = 다시 읽으면 최신이 나온다). **어느 신호를 Qt가
+보내는지는 확인하지 못했다** — 개발 기계의 `offscreen` 플랫폼에서는 Qt가
+dbusmenu를 아예 export하지 않아(`dbus-monitor`에 신호 0건) 관찰할 수 없다.
+그래서 아래 해법은 신호 종류에 기대지 않는 쪽으로 골랐다.
 
 고친 방법은 신호를 더 듣는 게 아니라 **메뉴를 열 때마다 `GetLayout`을 다시
 부르는 것**이다 (`AppMenu::refresh()`, TopBar의 `toggleMenu`). 어떤 신호를 보내는
