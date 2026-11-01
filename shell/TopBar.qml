@@ -163,6 +163,13 @@ Window {
         if (same) {
             return;
         }
+        // 앱의 메뉴는 열 때마다 새로 읽는다. 앱이 자기 항목을 바꿔도(체크 토글 등)
+        // 셸은 주소가 바뀌거나 LayoutUpdated가 오기 전까지 옛 상태를 들고 있다.
+        // 열기 직전에 부르므로 화면에는 이미 새 목록이 들어온다 (D-Bus 왕복 한 번).
+        // 데스크톱·애플로고 자리 메뉴는 셸이 직접 만드니 필요 없다.
+        if (!apple && !root.desktop) {
+            appMenu.refresh();
+        }
         root.openX = x;
         if (apple) {
             root.appleOpen = true;

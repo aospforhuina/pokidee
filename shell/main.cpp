@@ -498,6 +498,18 @@ public:
 	// 컴포지터를 거치지 않고 D-Bus로 바로 간다.
 	Q_INVOKABLE void click(int id);
 
+	// 앱의 메뉴를 다시 읽는다. 셸은 메뉴를 열 때마다 이걸 부른다 (TopBar).
+	//
+	// 앱이 자기 항목을 바꾸는 것을 셸이 놓치기 때문이다. 전에는 주소가 바뀌거나
+	// (포커스 이동) LayoutUpdated가 왔을 때만 다시 읽었는데, **체크 항목의 토글은
+	// 둘 다 일으키지 않는다** — dbusmenu에는 그것만 알리는 별도 신호가 있다
+	// (ItemsPropertiesUpdated). 그래서 체크 표시가 바탕화면을 눌렀다 돌아올
+	// 때까지 안 나타났다 (사용자 실측).
+	//
+	// 신호를 하나 더 듣는 대신 열 때 다시 읽는다: 어떤 신호를 보내는 앱이든
+	// 같은 결과가 되고, dbusmenu에서 원래 메뉴를 열 때 하도록 되어 있는 일이다.
+	Q_INVOKABLE void refresh();
+
 signals:
 	void menuChanged();
 	void menusChanged();
@@ -677,6 +689,10 @@ void AppMenu::refreshMenu() {
 		qWarning("pokidee-shell: 메뉴 %d개", static_cast<int>(root.size()));
 		setMenus(root);
 	});
+}
+
+void AppMenu::refresh() {
+	refreshMenu();
 }
 
 void AppMenu::click(int id) {
