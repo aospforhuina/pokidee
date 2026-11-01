@@ -185,13 +185,23 @@ Window {
     }
 
     // 구분선은 항목보다 낮다 (실측 12 vs 19) — 그래서 세어서 더한다.
+    //
+    // 표면 높이가 menuMaxHeight에서 끊기므로 긴 메뉴는 잘린다. **항목 경계에서**
+    // 멈춘다: 반쯤 걸친 항목을 그 자리에서 자르면 글자가 중간에 잘려 어설퍼
+    // 보인다 (사용자 실측: View 30개). 넘치는 항목은 아예 안 그린다 — 아래
+    // clip이 그대로 잘라 준다.
     readonly property int dropdownHeight: {
+        var max = root.theme.menuMaxHeight;
         var height = 2 * root.theme.menuPadTop;
         for (var i = 0; i < root.openItems.length; ++i) {
-            height += root.openItems[i].separator
+            var item = root.openItems[i].separator
                 ? root.theme.menuSeparatorHeight : root.theme.menuItemHeight;
+            if (height + item > max) {
+                break;
+            }
+            height += item;
         }
-        return Math.min(root.theme.menuMaxHeight, height);
+        return height;
     }
 
     // 입력 영역 (main.cpp의 WindowMask). 닫혀 있으면 띠만, 열려 있으면 표면 전체 —
