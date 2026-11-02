@@ -49,7 +49,13 @@ Window {
     // (셸이 D-Bus로 자기 주소를 만들어 물려받는 방법도 있지만, 자기 자신에게
     // 왕복시킬 뿐이라 얻는 것이 없다.)
     readonly property bool desktop: appMenu.service.length === 0
-    readonly property var menus: root.desktop ? root.desktopMenus : appMenu.menus
+
+    // 앱 이름 자리(index 0)가 **앞에** 붙는다. 그 메뉴만 셸이 합성하고 나머지는
+    // 앱(또는 데스크톱)의 것이다 — 그래서 toggleMenu가 index 0을 따로 다룬다.
+    readonly property var menus: [{
+        label: root.activeAppName,
+        children: root.appNameItems
+    }].concat(root.desktop ? root.desktopMenus : appMenu.menus)
 
     // 앞에 있는 앱의 이름. 레퍼런스의 띠는 `[사과] Finder | File Edit …`이고
     // 앱 이름이 **첫 제목**이다 — 우리 상단바에는 그 자리가 없었다 (사과 자리
@@ -119,7 +125,32 @@ Window {
             action: "logout" }
     ]
 
-    function appleAction(action) {
+    // 앱 이름 자리의 메뉴는 **셸이 합성한다.** 앱은 자기 메뉴에 이걸 넣지 않는다
+    // (dbusmenu로 오는 것은 File/Edit/… 뿐이다). macOS에는 그 자리에 About /
+    // Preferences… / Services도 있지만 우리에게는 그것들이 없다 — 정보 창·설정
+    // 패널·서브메뉴 셋 다. 동작하지 않는 항목을 늘어놓느니 빼는 게 낫다.
+    //
+    // 비활성 조건은 레퍼런스와 같다: 앞에 앱이 없으면(바탕화면) Hide·Hide Others·
+    // Quit이 회색이고, 숨긴 창이 없으면 Show All이 회색이다.
+    readonly property var appNameItems: {
+        var hasApp = windows.activeApp.length > 0;
+        var name = root.activeAppName;
+        return [
+            { label: "Hide " + name, enabled: hasApp, visible: true, separator: false,
+                action: "hide" },
+            { label: "Hide Others", enabled: hasApp, visible: true, separator: false,
+                action: "hideOthers" },
+            { label: "Show All", enabled: windows.minimizedExists, visible: true,
+                separator: false, action: "showAll" },
+            { label: "", enabled: false, visible: true, separator: true, action: "" },
+            { label: "Quit " + name, enabled: hasApp, visible: true, separator: false,
+                action: "quit" }
+        ];
+    }
+
+    // 셸이 직접 처리하는 항목 — 애플로고 자리와 앱 이름 자리 둘 다. 앱에 보낼
+    // D-Bus 주소가 없다는 점이 같아서 한 함수가 받는다.
+    function shellAction(action) {
         if (action === "about") {
             root.about.open();
         } else if (action === "suspend") {
@@ -130,15 +161,23 @@ Window {
             launcher.launch("systemctl poweroff");
         } else if (action === "logout") {
             session.logout();
+        } else if (action === "hide") {
+            windows.minimizeApp(windows.activeApp);
+        } else if (action === "hideOthers") {
+            windows.hideOthers(windows.activeApp);
+        } else if (action === "showAll") {
+            windows.showAll();
+        } else if (action === "quit") {
+            windows.closeApp(windows.activeApp);
         }
     }
 
     // 항목 하나를 실행한다. 앱이 내놓은 메뉴면 D-Bus로 그 앱에 알린다. 데스크톱
-    // 메뉴와 애플로고 자리 메뉴는 애초에 셸의 것이므로 여기서 직접 처리한다 —
-    // 그 항목들에는 D-Bus로 보낼 주소가 없다.
+    // 메뉴·애플로고 자리·앱 이름 자리 메뉴는 애초에 셸의 것이므로 여기서 직접
+    // 처리한다 — 그 항목들에는 D-Bus로 보낼 주소가 없다 (`action`이 표식이다).
     function activate(item) {
         if (item.action !== undefined) {
-            root.appleAction(item.action);
+            root.shellAction(item.action);
         } else if (!root.desktop) {
             appMenu.click(item.id);
         } else if ((item.command || "").length > 0) {
@@ -176,7 +215,8 @@ Window {
         // 셸은 주소가 바뀌거나 LayoutUpdated가 오기 전까지 옛 상태를 들고 있다.
         // 열기 직전에 부르므로 화면에는 이미 새 목록이 들어온다 (D-Bus 왕복 한 번).
         // 데스크톱·애플로고 자리 메뉴는 셸이 직접 만드니 필요 없다.
-        if (!apple && !root.desktop) {
+        // 앱 이름 자리(index 0)도 마찬가지다 — 셸이 합성한 항목이라 읽을 것이 없다.
+        if (!apple && !root.desktop && index > 0) {
             appMenu.refresh();
         }
         root.openX = x;
@@ -295,32 +335,17 @@ Window {
                 }
             }
 
-            // 앱 이름 자리 — 메뉴바의 첫 제목이다. 좌우 여백을 다른 제목과
-            // 똑같이 줘서, 6b에서 여기에 메뉴가 붙어도 자리가 움직이지 않게 한다.
-            // 아직 **누를 수 없다**: 붙일 메뉴가 없어서다 (6b가 만든다).
+            // 여기서부터 제목들이다. **앱 이름도 그중 하나다** (`menus`의 index 0) —
+            // 따로 그리지 않는 이유는 인덱스를 두 벌로 만들지 않기 위해서다:
+            // 하이라이트·드롭다운 위치·열린 메뉴가 전부 같은 index를 쓴다.
             //
             // 사과 자리와의 사이에 barSpacing을 두지 않는다. 레퍼런스 실측
             // (more-detail-on-top-bar.png): 사과 글리프 x=21..32, "Finder" x=55..97,
             // "File" x=117..137 — **사이 간격이 전부 20px 남짓으로 같다.**
             // 제목들이 서로 붙어 있고 좌우 여백(menuTitlePad 10)으로만 나뉘는
             // 것과 같은 구조다. 사과 자리만 따로 띄우면 그 자리만 40px이 된다.
-            Item {
-                id: appNameTitle
-
-                height: parent.height
-                width: appNameLabel.width + 2 * root.theme.menuTitlePad
-
-                Text {
-                    id: appNameLabel
-                    anchors.centerIn: parent
-                    text: root.activeAppName
-                    color: root.theme.textPrimary
-                    font.family: root.theme.fontFamily
-                    font.pixelSize: root.theme.fontSize
-                }
-            }
-
-            // 제목끼리는 붙여 놓는다 — macOS는 사이를 띄우지 않고 각 제목의
+            //
+            // 제목끼리도 붙여 놓는다 — macOS는 사이를 띄우지 않고 각 제목의
             // 좌우 여백(menuTitlePad)으로만 나눈다.
             Row {
                 height: parent.height
