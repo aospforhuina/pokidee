@@ -530,6 +530,12 @@ private:
 
 	QString m_service;
 	QString m_objectPath;
+	// LayoutUpdated를 실제로 구독한 주소. m_service와 따로 두는 이유:
+	// menuChangedCb가 m_service를 **먼저** 새 값으로 바꾸고 refreshMenu를 부르므로,
+	// m_service로 해제하면 이미 새 주소를 조준해 아무것도 지우지 못한다 —
+	// 앱을 전환할 때마다 이전 앱의 구독이 쌓였다.
+	QString m_subscribedService;
+	QString m_subscribedPath;
 	QVariantList m_menus;
 
 	wl_display *m_display = nullptr;
@@ -637,10 +643,16 @@ void AppMenu::setMenus(const QVariantList &menus) {
 // 주소가 바뀔 때마다 메뉴를 다시 읽는다. 비동기로 부르는 이유는 앱이 멈춰 있을
 // 때 동기 호출이 UI 스레드를 25초까지 잡아먹기 때문이다.
 void AppMenu::refreshMenu() {
-	// 앱이 바뀌었으니 이전 앱의 갱신 알림은 더 필요 없다.
-	QDBusConnection::sessionBus().disconnect(m_service, m_objectPath,
-		QStringLiteral("com.canonical.dbusmenu"), QStringLiteral("LayoutUpdated"),
-		this, SLOT(refreshMenu()));
+	// 앱이 바뀌었으니 이전 앱의 갱신 알림은 더 필요 없다. 해제는 **구독한
+	// 주소**로 한다 — m_service는 이 함수에 오기 전에 이미 새 값이다.
+	if (!m_subscribedService.isEmpty()) {
+		QDBusConnection::sessionBus().disconnect(m_subscribedService,
+			m_subscribedPath,
+			QStringLiteral("com.canonical.dbusmenu"), QStringLiteral("LayoutUpdated"),
+			this, SLOT(refreshMenu()));
+		m_subscribedService.clear();
+		m_subscribedPath.clear();
+	}
 
 	if (m_service.isEmpty() || m_objectPath.isEmpty()) {
 		setMenus(QVariantList());
@@ -651,6 +663,8 @@ void AppMenu::refreshMenu() {
 	QDBusConnection::sessionBus().connect(m_service, m_objectPath,
 		QStringLiteral("com.canonical.dbusmenu"), QStringLiteral("LayoutUpdated"),
 		this, SLOT(refreshMenu()));
+	m_subscribedService = m_service;
+	m_subscribedPath = m_objectPath;
 
 	QDBusInterface iface(m_service, m_objectPath,
 		QStringLiteral("com.canonical.dbusmenu"), QDBusConnection::sessionBus());
