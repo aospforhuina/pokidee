@@ -416,6 +416,14 @@ static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
 			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
 		if (prev_toplevel != NULL) {
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
+			/* 이 한 줄이 세 번째 사본에서 빠져 있었다 (focus_toplevel·
+			 * unfocus_toplevel과 같은 일을 손으로 세 번 적은 자리다).
+			 * 셸이 activated를 읽기 시작하면 드러난다 — 상단바로 포커스가
+			 * 가도 독 아이콘의 하이라이트가 남는다. */
+			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			if (prev != NULL && prev->handle != NULL) {
+				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
+			}
 		}
 	}
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
