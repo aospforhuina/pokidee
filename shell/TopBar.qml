@@ -88,25 +88,28 @@ Window {
     }
 
     // 애플로고 자리 — macOS의  메뉴. 우리에게 실제로 있는 것만 둔다: 설정 패널도
-    // App Store도 없다. "Pokidee 정보"는 overlay layer surface 하나를 띄운다
+    // App Store도 없다. "About This Mac"은 overlay layer surface 하나를 띄운다
     // (About.qml) — 창 관리가 없으니 그게 macOS의 정보 창에 가장 가깝다.
+    //
+    // 문구는 전부 영어다. 셸의 다른 글자(메뉴 제목·앱 이름)가 이미 영어인데 여기만
+    // 한국어면 같은 메뉴 안에서 언어가 섞인다 (사용자 요청).
     //
     // 로그아웃은 pkill이다. 셸이 컴포지터를 끝낼 통로가 아직 없어서다 — 컴포지터를
     // 끝내는 건 지금 Alt+Escape뿐이다. 제대로 하려면 셸이 컴포지터에 요청을 보내는
     // 인터페이스를 하나 더 만들어야 하는데, 그건 세션 관리라는 별개 작업이다.
     // 재시작·종료는 polkit 정책이 allow_active=yes라 암호 없이 동작한다 (VM 확인).
     readonly property var appleItems: [
-        { label: "Pokidee 정보", enabled: true, visible: true, separator: false,
+        { label: "About This Mac", enabled: true, visible: true, separator: false,
             action: "about" },
         { label: "", enabled: false, visible: true, separator: true, action: "" },
-        { label: "잠자기", enabled: true, visible: true, separator: false,
+        { label: "Sleep", enabled: true, visible: true, separator: false,
             action: "suspend" },
-        { label: "재시작…", enabled: true, visible: true, separator: false,
+        { label: "Restart…", enabled: true, visible: true, separator: false,
             action: "reboot" },
-        { label: "시스템 종료…", enabled: true, visible: true, separator: false,
+        { label: "Shut Down…", enabled: true, visible: true, separator: false,
             action: "poweroff" },
         { label: "", enabled: false, visible: true, separator: true, action: "" },
-        { label: "로그아웃", enabled: true, visible: true, separator: false,
+        { label: "Log Out…", enabled: true, visible: true, separator: false,
             action: "logout" }
     ]
 

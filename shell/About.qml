@@ -71,7 +71,7 @@ Window {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "wlroots 기반 Wayland 컴포지터 + Qt6 QML 셸"
+                text: "A wlroots Wayland compositor with a Qt6 QML shell"
                 color: root.theme.textPrimary
                 font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSize
@@ -79,7 +79,7 @@ Window {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "macOS Mojave를 참고해 만드는 중"
+                text: "A macOS Mojave look-alike, in progress"
                 color: root.theme.menuDisabled
                 font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSize
