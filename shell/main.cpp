@@ -125,19 +125,42 @@ class WindowList : public QObject {
 	Q_OBJECT
 	// 창이 바뀔 때마다 새 목록이 온다. 내용이 같으면 오지 않는다.
 	Q_PROPERTY(QStringList runningApps READ runningApps NOTIFY runningAppsChanged)
+	// 지금 앞에 있는 창의 app_id. 앞에 창이 없으면(바탕화면) 빈 문자열이다.
+	// 상단바가 앱 이름 자리와 합성 메뉴를 만드는 재료다.
+	Q_PROPERTY(QString activeApp READ activeApp NOTIFY activeAppChanged)
+	// 숨겨진(최소화된) 창이 하나라도 있는가. 메뉴의 Show All을 켜고 끄는 데 쓴다.
+	Q_PROPERTY(bool minimizedExists READ minimizedExists NOTIFY minimizedExistsChanged)
 public:
 	explicit WindowList(QObject *parent = nullptr);
 	~WindowList() override;
 
 	QStringList runningApps() const;
+	QString activeApp() const;
+	bool minimizedExists() const;
 
 	// Dock 아이콘 클릭. 그 앱의 창을 앞으로 보낸다 — 최소화돼 있었으면 컴포지터가
 	// 되살린다(request_activate → focus_toplevel). 최소화된 창이 있으면 그걸 먼저
 	// 고른다. 그런 창이 없으면 false를 돌려준다. 호출한 쪽이 새로 띄우라는 뜻이다.
 	Q_INVOKABLE bool activateApp(const QString &appId);
 
+	// 아래 넷은 컴포지터의 foreign-toplevel **요청**이다 (M6 4단계가 청취한다).
+	// activateApp과 같은 모양: 요청만 보내고, 상태는 컴포지터가 되돌려 보내는
+	// 것을 기다린다 — 여기서 m_windows를 손으로 고치지 않는다.
+	//
+	// Hide <앱>: 그 앱의 보이는 창을 전부 숨긴다.
+	Q_INVOKABLE void minimizeApp(const QString &appId);
+	// Quit <앱>: 그 앱의 창 전부에 닫기를 요청한다. 앱이 저장할 틈은 준다 —
+	// 닫을지는 앱이 정한다.
+	Q_INVOKABLE void closeApp(const QString &appId);
+	// Hide Others: 그 앱만 남기고 나머지를 숨긴다.
+	Q_INVOKABLE void hideOthers(const QString &appId);
+	// Show All: 숨긴 창을 전부 되살린다.
+	Q_INVOKABLE void showAll();
+
 signals:
 	void runningAppsChanged();
+	void activeAppChanged();
+	void minimizedExistsChanged();
 
 private:
 	struct Window {
@@ -146,6 +169,10 @@ private:
 		// activateApp()이 "사용자가 볼 수 없는 창"을 골라내는 데 쓴다. 밑줄은
 		// 이걸 보지 않는다 (보이는 창도 창이므로).
 		bool minimized;
+		// 컴포지터가 "이 창이 앞에 있다"고 알린 것. 앞 창은 하나뿐이지만
+		// 프로토콜이 그렇게 보장하지 않으므로 창마다 들고 있는다 — 목록을 다시
+		// 만들 때 마지막 하나가 이긴다.
+		bool activated;
 	};
 
 	// 프로토콜은 app_id를 보낸 뒤 done으로 "여기까지가 전부"라고 알린다. 그래서
@@ -179,6 +206,8 @@ private:
 
 	QList<Window> m_windows;
 	QStringList m_runningApps;
+	QString m_activeApp;
+	bool m_minimizedExists = false;
 
 	wl_display *m_display = nullptr;
 	wl_registry *m_registry = nullptr;
@@ -260,6 +289,14 @@ QStringList WindowList::runningApps() const {
 	return m_runningApps;
 }
 
+QString WindowList::activeApp() const {
+	return m_activeApp;
+}
+
+bool WindowList::minimizedExists() const {
+	return m_minimizedExists;
+}
+
 bool WindowList::activateApp(const QString &appId) {
 	if (appId.isEmpty() || m_seat == nullptr) {
 		return false;
@@ -285,19 +322,95 @@ bool WindowList::activateApp(const QString &appId) {
 	return true;
 }
 
+void WindowList::minimizeApp(const QString &appId) {
+	if (appId.isEmpty() || m_display == nullptr) {
+		return;
+	}
+	for (const Window &window : m_windows) {
+		if (window.appId == appId && !window.minimized) {
+			// v1에는 상태 인자가 없다 — 숨기기와 되살리기가 별개 요청이다
+			// (set_minimized/unset_minimized). 우리가 바인딩한 버전이 1이다.
+			zwlr_foreign_toplevel_handle_v1_set_minimized(window.handle);
+		}
+	}
+	wl_display_flush(m_display);
+}
+
+void WindowList::closeApp(const QString &appId) {
+	if (appId.isEmpty() || m_display == nullptr) {
+		return;
+	}
+	for (const Window &window : m_windows) {
+		if (window.appId == appId) {
+			zwlr_foreign_toplevel_handle_v1_close(window.handle);
+		}
+	}
+	wl_display_flush(m_display);
+}
+
+void WindowList::hideOthers(const QString &appId) {
+	if (appId.isEmpty() || m_display == nullptr) {
+		return;
+	}
+	for (const Window &window : m_windows) {
+		// app_id가 아직 안 온 창은 누구 것인지 알 수 없다 — 남길 앱의 것일 수도
+		// 있으므로 건드리지 않는다.
+		if (!window.appId.isEmpty() && window.appId != appId && !window.minimized) {
+			zwlr_foreign_toplevel_handle_v1_set_minimized(window.handle);
+		}
+	}
+	wl_display_flush(m_display);
+}
+
+void WindowList::showAll() {
+	if (m_display == nullptr) {
+		return;
+	}
+	for (const Window &window : m_windows) {
+		if (window.minimized) {
+			zwlr_foreign_toplevel_handle_v1_unset_minimized(window.handle);
+		}
+	}
+	wl_display_flush(m_display);
+}
+
 void WindowList::refresh() {
 	QStringList apps;
+	QString activeApp;
+	bool minimizedExists = false;
 	for (const Window &window : m_windows) {
 		// app_id가 아직 안 온 창은 빈 문자열이다. 그걸로 밑줄이 그어질 일은 없다.
 		if (!window.appId.isEmpty()) {
 			apps << window.appId;
 		}
+		if (window.activated) {
+			activeApp = window.appId;
+		}
+		if (window.minimized) {
+			minimizedExists = true;
+		}
 	}
-	if (apps == m_runningApps) {
+	// 세 값이 다 같아야 아무것도 안 보낸다. runningApps만 보면 **활성 창만
+	// 바뀌었을 때**(같은 앱의 다른 창으로 옮겨감) 상단바의 앱 이름이 안 바뀐다.
+	if (apps == m_runningApps && activeApp == m_activeApp
+			&& minimizedExists == m_minimizedExists) {
 		return;
 	}
-	m_runningApps = apps;
-	emit runningAppsChanged();
+	if (apps != m_runningApps) {
+		m_runningApps = apps;
+		emit runningAppsChanged();
+	}
+	if (activeApp != m_activeApp) {
+		m_activeApp = activeApp;
+		// M6 5단계의 확인 지점이다. 6단계에서 상단바가 이 값을 눈으로 보여주면
+		// 이 줄은 지워도 된다.
+		qInfo("pokidee-shell: active app -> '%s'", qUtf8Printable(activeApp));
+		emit activeAppChanged();
+	}
+	if (minimizedExists != m_minimizedExists) {
+		m_minimizedExists = minimizedExists;
+		emit minimizedExistsChanged();
+	}
 }
 
 void WindowList::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
@@ -319,6 +432,7 @@ void WindowList::addToplevel(zwlr_foreign_toplevel_handle_v1 *handle) {
 	Window window;
 	window.handle = handle;
 	window.minimized = false;
+	window.activated = false;
 	m_windows.append(window);
 	zwlr_foreign_toplevel_handle_v1_add_listener(handle, &handleListener, this);
 }
@@ -402,9 +516,12 @@ void WindowList::handleStateCb(void *data, zwlr_foreign_toplevel_handle_v1 *hand
 		}
 		// state는 바뀐 비트가 아니라 전체 목록이 온다.
 		window.minimized = false;
+		window.activated = false;
 		for (int i = 0; i < count; i++) {
 			if (states[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED) {
 				window.minimized = true;
+			} else if (states[i] == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED) {
+				window.activated = true;
 			}
 		}
 		return;
