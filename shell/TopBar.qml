@@ -361,8 +361,9 @@ Window {
                 font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSize
 
+                // Mojave 실측: "Mon 7:16 PM" — 요일 약어 + 12시간제. 날짜는 없다.
                 function refresh() {
-                    clock.text = Qt.formatDateTime(new Date(), "MMM d HH:mm");
+                    clock.text = Qt.formatDateTime(new Date(), "ddd h:mm AP");
                 }
 
                 Component.onCompleted: refresh()
