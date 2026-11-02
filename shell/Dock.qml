@@ -172,14 +172,18 @@ Window {
                 // the icon. Anchored to the icon's top edge, so the gap is
                 // measured from the dock's top edge and has to step over the
                 // icon's own top padding (dockPad) as well.
-                Rectangle {
+                //
+                // 말풍선 하나를 통째로 담는 Item이다. 꼬리와 이음매까지 같이
+                // 페이드시키려면 조각마다 opacity를 주는 대신 한 겹으로 묶어야
+                // 한다 — 조각마다 주면 서로 다른 시점에 사라져 깜빡인다.
+                Item {
+                    id: label
+
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.top
                     anchors.bottomMargin: root.theme.dockPad + root.theme.labelGap
                     width: labelText.width + 2 * root.theme.labelPadH
                     height: root.theme.labelHeight
-                    radius: root.theme.labelRadius
-                    color: root.theme.labelSurface
                     opacity: hovered.hovered ? 1 : 0
                     visible: opacity > 0
 
@@ -187,9 +191,46 @@ Window {
                         NumberAnimation { duration: root.theme.durationFade }
                     }
 
+                    // 꼬리. 정사각형을 45도 돌려 아래 절반만 내놓는다 — 위 절반은
+                    // 풍선이 덮는다. 풍선보다 **먼저** 그려야 그 밑으로 깔린다.
+                    Rectangle {
+                        id: labelTail
+
+                        anchors.horizontalCenter: bubble.horizontalCenter
+                        anchors.top: bubble.bottom
+                        anchors.topMargin: -root.theme.labelTail / 2
+                        width: root.theme.labelTail
+                        height: root.theme.labelTail
+                        rotation: 45
+                        color: root.theme.labelSurface
+                        border.width: 1
+                        border.color: root.theme.labelBorder
+                    }
+
+                    Rectangle {
+                        id: bubble
+
+                        anchors.fill: parent
+                        radius: root.theme.labelRadius
+                        color: root.theme.labelSurface
+                        border.width: 1
+                        border.color: root.theme.labelBorder
+                    }
+
+                    // 꼬리가 풍선에 닿는 자리. 꼬리의 위쪽 절반과 그 자리의 풍선
+                    // 아래 테두리를 같은 색으로 덮는다 — 실측에서 꼬리 폭(13px)
+                    // 만큼 풍선 아래 테두리가 끊겨 있다.
+                    Rectangle {
+                        anchors.horizontalCenter: bubble.horizontalCenter
+                        anchors.bottom: bubble.bottom
+                        width: root.theme.labelTail * 1.5
+                        height: root.theme.labelTail * 0.75
+                        color: root.theme.labelSurface
+                    }
+
                     Text {
                         id: labelText
-                        anchors.centerIn: parent
+                        anchors.centerIn: bubble
                         text: icon.name
                         color: root.theme.textPrimary
                         font.family: root.theme.fontFamily

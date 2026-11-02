@@ -52,14 +52,17 @@ QtObject {
     readonly property int dotMargin: 3 // 독 바닥에서 점 아래까지
 
     // ---- 호버 라벨 (앱 이름) ----
-    // ⚠️ 아래 라벨 값들은 실측이 아니다. 레퍼런스 스크린샷에 라벨이 찍혀 있지
-    // 않다 — VM이 확대와 라벨을 꺼둔 상태로 찍혔다. Mojave와 다를 수 있다.
-    readonly property color labelSurface: "#2a2a2a"
-    readonly property int labelHeight: 25
-    readonly property int labelPadH: 9
-    readonly property int labelRadius: 5
+    // 실측: new-ref-11-2/hover-on-mail.png (Mail 아이콘 위에 뜬 말풍선).
+    // 풍선 53x26, 바탕 #2d2d2d, 1px #c0c0c0 테두리, 아래 가운데에 45도 꼬리.
+    // 꼬리는 풍선 아래 테두리를 뚫고 이어진다 — 그 폭(13px)만큼 테두리가 끊긴다.
+    readonly property color labelSurface: "#2d2d2d"
+    readonly property color labelBorder: "#c0c0c0"
+    readonly property int labelHeight: 26
+    readonly property int labelPadH: 13
+    readonly property int labelRadius: 4
     readonly property int labelFontSize: 12
-    readonly property int labelGap: 8 // 독 위 모서리부터 풍선 아래까지
+    readonly property int labelTail: 10 // 꼬리 정사각형 한 변 (45도 돌려 아래 절반만 내놓는다)
+    readonly property int labelGap: 18  // 독 위 모서리부터 풍선 아래까지
 
     // ---- 메뉴 드롭다운 ----
     // 값은 레퍼런스 실측이다 (refs/mojave/screenshots/findermenus.png, Finder File 메뉴).
