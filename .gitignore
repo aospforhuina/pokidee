@@ -20,6 +20,13 @@ tools/menufixture/menufixture
 tools/qmlrender/qmlrender
 lastnight.txt
 
+# 인수인계·상태 문서. 디스크에는 두지만 git에는 올리지 않는다 (사용자 지시).
+# 설계 정본인 plan.md와 사용자용 README.md는 계속 추적한다.
+CODE_HEALTH.md
+CURRENT_STATUS.md
+HANDOVER.md
+NEXT_STEPS.md
+
 # Pretendard 웨이트 중 셸이 쓰는 둘(Regular·Bold)만 저장소에 둔다.
 # 나머지는 14MB 중 11MB라 저장소를 쓸데없이 키운다 (fonts/README.md 참고).
 fonts/*.otf
