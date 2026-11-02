@@ -101,6 +101,23 @@ ssh arch@arch.tail622efe.ts.net \
 **기준선(VM, 7ec05b6): 경고 92개** (`missing-property` 85 + `unqualified` 7).
 **새 종류의 경고가 나오면 그게 진짜다.**
 
+**화면도 미리 볼 수 있다 (2026-11-02, `tools/qmlrender`).** 셸의 QML 조각 대부분은
+QtQuick만 쓴다 — LayerShell을 import하는 것은 세 창(Dock·TopBar·About)뿐이고, 그
+안의 조각(말풍선·드롭다운 패널·버튼)은 Rectangle/Text/Canvas다. 그 조각을 별도
+QML 파일로 떠서 오프스크린으로 그리면 **VM에 가기 전에 픽셀 값을 볼 수 있다.**
+VM과 같은 조건으로 돌리는 것이 핵심이다 (`QT_QUICK_BACKEND=software` — VM에는
+GPU가 없어 셸이 소프트웨어 렌더러로 그린다).
+
+```sh
+make -C tools/qmlrender
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  ./tools/qmlrender/qmlrender tools/qmlrender/label-example.qml /tmp/label.png
+```
+
+폰트가 달라서(개발 기계에 Pretendard가 없다) 글자 폭에 따라 달라지는 것은 VM에서
+다시 봐야 하지만, **도형·선 굵기·정렬은 그대로 재현된다** — 1px 선이 0,0,0 /
+192,192,192로 나오는 것까지 레퍼런스와 일치하는 것을 확인했다.
+
 ## 환경 사실 (실측)
 
 - pkg-config 이름은 **`wlroots-0.20`** (`wlroots` 아님)

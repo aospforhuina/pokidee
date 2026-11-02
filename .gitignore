@@ -17,6 +17,7 @@ shell/pokidee-session-v1-client-protocol.h
 shell/pokidee-session-v1-protocol.c
 *.o
 tools/menufixture/menufixture
+tools/qmlrender/qmlrender
 lastnight.txt
 
 # Pretendard 웨이트 중 셸이 쓰는 둘(Regular·Bold)만 저장소에 둔다.
