@@ -1195,6 +1195,11 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
 	toplevel->mapped = true;
 
+	/* Diagnostic: pairs with "session: logout requested (windows=N)" so a
+	 * logout that reports zero windows can be told apart from a misread log. */
+	wlr_log(WLR_INFO, "toplevel mapped (%d windows)",
+		wl_list_length(&toplevel->server->toplevels));
+
 	/* Park it below where it belongs and let the slide bring it up. Doing this
 	 * before anim_start() matters: the animation takes its start from wherever
 	 * the node is at that moment. */
