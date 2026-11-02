@@ -81,6 +81,7 @@ QtObject {
     readonly property int menuTitlePad: 10        // 실측: 상단바 제목 좌우 여백
     readonly property int menuRadius: 6           // 실측: 아래 모서리에만
     readonly property color menuSurface: "#373737"
+    readonly property color menuBorder: "#000000"    // 실측: 패널 사방 1px 검은 선
     readonly property color menuHighlight: "#034cda" // 실측 (선택된 제목·항목)
     readonly property color menuDisabled: "#787878"  // 실측
     readonly property color separator: "#5a5a5a"     // 실측

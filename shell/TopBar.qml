@@ -392,28 +392,56 @@ Window {
         // 흘러나와 바탕화면 위에 그려진다.
         clip: true
 
-        // 바탕. 위는 띠에 붙어 각지고 아래만 둥글다 (실측). QML Rectangle은 네
-        // 모서리를 모두 둥글리므로, 위쪽에 남는 둥근 자리를 같은 색 사각형으로
-        // 덮는다 — 테두리가 없어 이음매가 보이지 않는다.
+        // 바탕과 테두리. 위는 띠에 붙어 각지고 아래만 둥글며, 사방에 검은 1px
+        // 선이 있다 (실측: 좌우 x=106·x=360, 위 y=21, 아래 y=527이 모두 0,0,0).
+        //
+        // 테두리는 1px 안쪽에 바탕을 깔아 만든다. Rectangle의 border 대신 이렇게
+        // 하는 이유는 아래와 같다 — QML Rectangle은 네 모서리를 모두 둥글리므로
+        // 위쪽에 남는 둥근 자리를 사각형으로 덮어야 하는데, border를 쓰면 그
+        // 덮개가 테두리까지 지운다.
         Rectangle {
             anchors.fill: parent
+            color: root.theme.menuBorder
+            radius: root.theme.menuRadius
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 1
             color: root.theme.menuSurface
             radius: root.theme.menuRadius
         }
 
+        // 위쪽 모서리를 각지게. 테두리 색으로 한 번 덮어 위 테두리를 곧게 펴고,
+        // 바탕색으로 한 번 더 덮어 안쪽 둥근 자리를 채운다.
         Rectangle {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
             height: root.theme.menuRadius
+            color: root.theme.menuBorder
+        }
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.topMargin: 1
+            anchors.left: parent.left
+            anchors.leftMargin: 1
+            anchors.right: parent.right
+            anchors.rightMargin: 1
+            height: root.theme.menuRadius
             color: root.theme.menuSurface
         }
 
+        // 좌우로 1px 들여 놓는다 — 항목 배경과 구분선이 테두리를 덮지 않게.
+        // 실측: 구분선은 x=107..359로 테두리(x=106, x=360) 안쪽에서 끝난다.
         Column {
             anchors.top: parent.top
             anchors.topMargin: root.theme.menuPadTop
             anchors.left: parent.left
+            anchors.leftMargin: 1
             anchors.right: parent.right
+            anchors.rightMargin: 1
 
             Repeater {
                 model: root.openItems
@@ -423,7 +451,7 @@ Window {
 
                     required property var modelData
 
-                    width: dropdown.width
+                    width: parent.width // 테두리 안쪽 폭 (Column이 1px 들여 놓았다)
                     height: menuItem.modelData.separator
                         ? root.theme.menuSeparatorHeight : root.theme.menuItemHeight
 
