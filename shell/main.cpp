@@ -32,6 +32,7 @@
 #include <wayland-client.h>
 
 #include "pokidee-appmenu-v1-client-protocol.h"
+#include "pokidee-session-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 class Launcher : public QObject {
@@ -719,6 +720,103 @@ void AppMenu::click(int id) {
 		QVariant::fromValue(QDBusVariant(QVariant(0))), 0u);
 }
 
+// 셸이 컴포지터에게 보내는 요청 — 세션을 끝내라.
+//
+// 방향이 반대다: WindowList와 AppMenu는 컴포지터가 밀어주는 것을 받기만 하고,
+// 여기는 요청만 보낸다. 그래서 이벤트도 리스너도 QSocketNotifier도 없고, 글로벌
+// 목록을 받아오는 roundtrip 한 번이 전부다.
+//
+// 로그아웃이 여기 있어야 하는 이유: 컴포지터를 끝낼 수 있는 것은 컴포지터뿐이다.
+// 셸이 할 수 있는 일은 프로세스를 죽이는 것(pkill)뿐인데 그러면 앱이 저장할 틈도
+// 없이 연결이 끊긴다. 이 요청을 받으면 컴포지터가 창을 정중히 닫고 스스로 끝난다
+// (compositor/protocol/pokidee-session-v1.xml).
+class Session : public QObject {
+	Q_OBJECT
+public:
+	explicit Session(QObject *parent = nullptr);
+	~Session() override;
+
+	// 돌려주는 값이 없는 이유: 이 요청이 성공하면 컴포지터가 곧 끝나고, 셸도
+	// 그때 함께 갈 곳을 잃는다. 성공 여부를 알려줄 상대가 남지 않는다.
+	Q_INVOKABLE void logout();
+
+private:
+	void registryGlobal(uint32_t name, const char *interface, uint32_t version);
+
+	static void registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version);
+	static void registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t name);
+
+	wl_display *m_display = nullptr;
+	wl_registry *m_registry = nullptr;
+	pokidee_session_v1 *m_session = nullptr;
+};
+
+Session::Session(QObject *parent) : QObject(parent) {
+	m_display = wl_display_connect(nullptr);
+	if (m_display == nullptr) {
+		qWarning("pokidee-shell: cannot reach the compositor, no logout");
+		return;
+	}
+
+	m_registry = wl_display_get_registry(m_display);
+	static const wl_registry_listener registryListener = {
+		.global = registryGlobalCb,
+		.global_remove = registryGlobalRemoveCb,
+	};
+	wl_registry_add_listener(m_registry, &registryListener, this);
+
+	// AppMenu와 달리 여기서는 roundtrip해도 안전하다: 이 프로토콜에는 이벤트가
+	// 없어서 삼켜질 초깃값이 없고, bind는 요청일 뿐이라 roundtrip이 밀어낸다.
+	// 이벤트를 받을 일이 없으니 QSocketNotifier도 두지 않는다.
+	wl_display_roundtrip(m_display);
+}
+
+Session::~Session() {
+	if (m_session != nullptr) {
+		pokidee_session_v1_destroy(m_session);
+	}
+	if (m_registry != nullptr) {
+		wl_registry_destroy(m_registry);
+	}
+	if (m_display != nullptr) {
+		wl_display_disconnect(m_display);
+	}
+}
+
+void Session::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
+	Q_UNUSED(version);
+	if (qstrcmp(interface, pokidee_session_v1_interface.name) == 0 && m_session == nullptr) {
+		m_session = static_cast<pokidee_session_v1 *>(
+			wl_registry_bind(m_registry, name, &pokidee_session_v1_interface, 1));
+	}
+}
+
+void Session::registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
+		const char *interface, uint32_t version) {
+	Q_UNUSED(registry);
+	static_cast<Session *>(data)->registryGlobal(name, interface, version);
+}
+
+void Session::registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t name) {
+	Q_UNUSED(data);
+	Q_UNUSED(registry);
+	Q_UNUSED(name);
+}
+
+void Session::logout() {
+	// 컴포지터가 이 인터페이스를 광고하지 않으면 아무 일도 일어나지 않는다.
+	// 메뉴는 눌리는데 화면이 그대로면 원인을 찾을 데가 없으므로 여기서 알린다.
+	if (m_session == nullptr) {
+		qWarning("pokidee-shell: no pokidee_session_v1 — cannot log out");
+		return;
+	}
+	pokidee_session_v1_logout(m_session);
+	// 요청은 밀어내야 컴포지터에 닿는다. 이 뒤로는 이벤트 루프가 돌지 않아도
+	// 상관없다 — 받을 이벤트가 없다.
+	wl_display_flush(m_display);
+}
+
 // 앱이 "이 데스크톱에는 글로벌 메뉴가 있다"고 판단하게 만드는 표식.
 //
 // Wayland에는 창의 메뉴가 어디 있는지 알려주는 표준이 없어서 KDE가
@@ -811,6 +909,7 @@ int main(int argc, char *argv[]) {
 	Launcher launcher;
 	WindowList windows;
 	AppMenu appMenu;
+	Session session;
 	WindowMask windowMask;
 	// 앱이 뜨기 전에 이름을 잡아둔다. Qt는 앱을 띄울 때 한 번만 확인하고,
 	// 그때 없으면 다시 보지 않는다.
@@ -823,6 +922,7 @@ int main(int argc, char *argv[]) {
 	engine.rootContext()->setContextProperty(QStringLiteral("windows"), &windows);
 	engine.rootContext()->setContextProperty(QStringLiteral("windowMask"), &windowMask);
 	engine.rootContext()->setContextProperty(QStringLiteral("appMenu"), &appMenu);
+	engine.rootContext()->setContextProperty(QStringLiteral("session"), &session);
 
 	const QString qmlPath = argc > 1
 		? QString::fromLocal8Bit(argv[1])

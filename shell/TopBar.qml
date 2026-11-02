@@ -94,10 +94,9 @@ Window {
     // 문구는 전부 영어다. 셸의 다른 글자(메뉴 제목·앱 이름)가 이미 영어인데 여기만
     // 한국어면 같은 메뉴 안에서 언어가 섞인다 (사용자 요청).
     //
-    // 로그아웃은 pkill이다. 셸이 컴포지터를 끝낼 통로가 아직 없어서다 — 컴포지터를
-    // 끝내는 건 지금 Alt+Escape뿐이다. 제대로 하려면 셸이 컴포지터에 요청을 보내는
-    // 인터페이스를 하나 더 만들어야 하는데, 그건 세션 관리라는 별개 작업이다.
-    // 재시작·종료는 polkit 정책이 allow_active=yes라 암호 없이 동작한다 (VM 확인).
+    // 로그아웃은 session.logout()으로 컴포지터에 부탁한다. pkill이 아니라 이걸 타야
+    // 창들이 정중히 닫히고 앱이 저장할 틈을 얻는다 (pokidee-session-v1).
+    // 재시작·종료·절전은 polkit 정책이 allow_active=yes라 암호 없이 동작한다 (VM 확인).
     readonly property var appleItems: [
         { label: "About This Mac", enabled: true, visible: true, separator: false,
             action: "about" },
@@ -123,7 +122,7 @@ Window {
         } else if (action === "poweroff") {
             launcher.launch("systemctl poweroff");
         } else if (action === "logout") {
-            launcher.launch("pkill -x pokidee");
+            session.logout();
         }
     }
 

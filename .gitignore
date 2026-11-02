@@ -13,6 +13,8 @@ shell/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 shell/wlr-foreign-toplevel-management-unstable-v1-protocol.c
 shell/pokidee-appmenu-v1-client-protocol.h
 shell/pokidee-appmenu-v1-protocol.c
+shell/pokidee-session-v1-client-protocol.h
+shell/pokidee-session-v1-protocol.c
 *.o
 tools/menufixture/menufixture
 lastnight.txt

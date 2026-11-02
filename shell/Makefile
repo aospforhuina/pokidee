@@ -23,6 +23,12 @@ POKIDEE_APPMENU_H=pokidee-appmenu-v1-client-protocol.h
 POKIDEE_APPMENU_C=pokidee-appmenu-v1-protocol.c
 POKIDEE_APPMENU_O=pokidee-appmenu-v1-protocol.o
 
+# 반대 방향 — 셸이 컴포지터로 보내는 요청. 같은 이유로 같은 XML을 본다.
+POKIDEE_SESSION_XML=../compositor/protocol/pokidee-session-v1.xml
+POKIDEE_SESSION_H=pokidee-session-v1-client-protocol.h
+POKIDEE_SESSION_C=pokidee-session-v1-protocol.c
+POKIDEE_SESSION_O=pokidee-session-v1-protocol.o
+
 all: pokidee-shell
 
 # 벤더링한 프로토콜에서 클라이언트 스텁을 만든다 (컴포지터 Makefile과 같은 방식).
@@ -36,11 +42,17 @@ $(POKIDEE_APPMENU_H): $(POKIDEE_APPMENU_XML)
 $(POKIDEE_APPMENU_C): $(POKIDEE_APPMENU_XML)
 	$(WAYLAND_SCANNER) private-code $< $@
 
+$(POKIDEE_SESSION_H): $(POKIDEE_SESSION_XML)
+	$(WAYLAND_SCANNER) client-header $< $@
+$(POKIDEE_SESSION_C): $(POKIDEE_SESSION_XML)
+	$(WAYLAND_SCANNER) private-code $< $@
+
 # Q_OBJECT 때문에 moc가 필요하다.
 main.moc: main.cpp
 	$(MOC) $< -o $@
 
-main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H) $(POKIDEE_APPMENU_H)
+main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H) $(POKIDEE_APPMENU_H) \
+		$(POKIDEE_SESSION_H)
 	$(CXX) -c main.cpp -g -Wall $(CXXFLAGS) -o $@
 
 $(FOREIGN_TOPLEVEL_O): $(FOREIGN_TOPLEVEL_C) $(FOREIGN_TOPLEVEL_H)
@@ -49,12 +61,17 @@ $(FOREIGN_TOPLEVEL_O): $(FOREIGN_TOPLEVEL_C) $(FOREIGN_TOPLEVEL_H)
 $(POKIDEE_APPMENU_O): $(POKIDEE_APPMENU_C) $(POKIDEE_APPMENU_H)
 	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
 
-pokidee-shell: main.o $(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_O)
+$(POKIDEE_SESSION_O): $(POKIDEE_SESSION_C) $(POKIDEE_SESSION_H)
+	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
+
+pokidee-shell: main.o $(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_O) \
+		$(POKIDEE_SESSION_O)
 	$(CXX) $^ -g -pie $(LIBS) -o $@
 
 clean:
 	rm -f pokidee-shell main.o main.moc $(FOREIGN_TOPLEVEL_H) $(FOREIGN_TOPLEVEL_C) \
 		$(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_H) $(POKIDEE_APPMENU_C) \
-		$(POKIDEE_APPMENU_O)
+		$(POKIDEE_APPMENU_O) $(POKIDEE_SESSION_H) $(POKIDEE_SESSION_C) \
+		$(POKIDEE_SESSION_O)
 
 .PHONY: all clean
