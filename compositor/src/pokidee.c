@@ -154,6 +154,11 @@ struct pokidee_toplevel {
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
+	/* On server->toplevels. Set in xdg_toplevel_map, cleared in unmap.
+	 * The list cannot be used as its own witness: a window that has never
+	 * mapped has a zeroed `link`, and reordering a link that is not on a list
+	 * dereferences NULL. */
+	bool mapped;
 	/* Sliding into place after opening, or into/out of the dock when minimized.
 	 * The frame timer in the server drives every animation from `server->anims`. */
 	struct pokidee_anim *anim;
@@ -330,8 +335,15 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	/* Move the toplevel to the front */
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
-	wl_list_remove(&toplevel->link);
-	wl_list_insert(&server->toplevels, &toplevel->link);
+	/* Only reorder a window that is on the list. The shell gets a window's
+	 * foreign handle at creation, one step before map, and its app_id with it
+	 * — so a click on the Dock icon of an app that is still starting arrives
+	 * here while the window is not on the list yet. It will land on the list
+	 * (and be focused) when it maps. */
+	if (toplevel->mapped) {
+		wl_list_remove(&toplevel->link);
+		wl_list_insert(&server->toplevels, &toplevel->link);
+	}
 	/* Activate the new surface */
 	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
 	if (toplevel->handle != NULL) {
@@ -1181,6 +1193,7 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
+	toplevel->mapped = true;
 
 	/* Park it below where it belongs and let the slide bring it up. Doing this
 	 * before anim_start() matters: the animation takes its start from wherever
@@ -1221,6 +1234,7 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		unfocus_toplevel(toplevel->server);
 	}
 	wl_list_remove(&toplevel->link);
+	toplevel->mapped = false;
 	/* 이 창이 목록에서 빠지는 유일한 자리라, 로그아웃이 끝났는지도 여기서 본다. */
 	session_logout_check(toplevel->server);
 }
