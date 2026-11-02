@@ -191,22 +191,6 @@ Window {
                         NumberAnimation { duration: root.theme.durationFade }
                     }
 
-                    // 꼬리. 정사각형을 45도 돌려 아래 절반만 내놓는다 — 위 절반은
-                    // 풍선이 덮는다. 풍선보다 **먼저** 그려야 그 밑으로 깔린다.
-                    Rectangle {
-                        id: labelTail
-
-                        anchors.horizontalCenter: bubble.horizontalCenter
-                        anchors.top: bubble.bottom
-                        anchors.topMargin: -root.theme.labelTail / 2
-                        width: root.theme.labelTail
-                        height: root.theme.labelTail
-                        rotation: 45
-                        color: root.theme.labelSurface
-                        border.width: 1
-                        border.color: root.theme.labelBorder
-                    }
-
                     Rectangle {
                         id: bubble
 
@@ -217,15 +201,40 @@ Window {
                         border.color: root.theme.labelBorder
                     }
 
-                    // 꼬리가 풍선에 닿는 자리. 꼬리의 위쪽 절반과 그 자리의 풍선
-                    // 아래 테두리를 같은 색으로 덮는다 — 실측에서 꼬리 폭(13px)
-                    // 만큼 풍선 아래 테두리가 끊겨 있다.
-                    Rectangle {
+                    // 꼬리. 정사각형을 45도 돌려 아래 절반만 내놓는다.
+                    //
+                    // 풍선 **다음에** 그린다. 위 절반을 풍선이 덮는 대신 꼬리가
+                    // 풍선의 아래 테두리 위를 덮어 그 자리를 지운다 — 꼬리와 풍선이
+                    // 만나는 자리가 꼬리의 45도 변과 나란해져 선이 어긋나지 않는다.
+                    //
+                    // 전에는 꼬리를 풍선 밑에 깔고 그 자리를 가로 15px 사각형으로
+                    // 덮었다. 꼬리의 실제 폭은 그 줄에서 12px이라 양옆으로 1.4px씩
+                    // 선이 지워졌고, 그 틈이 꼬리 옆에서 선이 끊긴 것으로 보였다
+                    // (사용자 실측). 자르는 자리를 꼬리 모양에 맞추면 틈이 없다.
+                    Item {
+                        id: labelTail
+
                         anchors.horizontalCenter: bubble.horizontalCenter
-                        anchors.bottom: bubble.bottom
-                        width: root.theme.labelTail * 1.5
-                        height: root.theme.labelTail * 0.75
-                        color: root.theme.labelSurface
+                        anchors.top: bubble.bottom
+                        // 테두리 한 줄까지 덮어야 한다. 그 줄 위에서 자르면 풍선의
+                        // 아래 선이 꼬리 밑동을 가로지른다.
+                        anchors.topMargin: -1
+                        width: 2 * root.theme.labelTail
+                        height: root.theme.labelTail
+                        clip: true
+
+                        Rectangle {
+                            // 회전은 사각형의 중심을 축으로 돈다. 중심을 풍선의 바닥
+                            // 줄에 두어야 아래 절반만 남는다 (y=1이 그 줄이다).
+                            x: (parent.width - width) / 2
+                            y: 1 - root.theme.labelTail / 2
+                            width: root.theme.labelTail
+                            height: root.theme.labelTail
+                            rotation: 45
+                            color: root.theme.labelSurface
+                            border.width: 1
+                            border.color: root.theme.labelBorder
+                        }
                     }
 
                     Text {
