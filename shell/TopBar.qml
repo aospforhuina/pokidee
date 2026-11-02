@@ -51,6 +51,13 @@ Window {
     readonly property bool desktop: appMenu.service.length === 0
     readonly property var menus: root.desktop ? root.desktopMenus : appMenu.menus
 
+    // 앞에 있는 앱의 이름. 레퍼런스의 띠는 `[사과] Finder | File Edit …`이고
+    // 앱 이름이 **첫 제목**이다 — 우리 상단바에는 그 자리가 없었다 (사과 자리
+    // 다음이 곧바로 앱 메뉴였다). 앞에 창이 없으면 바탕화면이므로 "Finder"다:
+    // 위 desktop 주석과 같은 이유로 셸이 파인더 자리를 대신한다.
+    readonly property string activeAppName: windows.activeApp.length > 0
+        ? root.apps.nameFor(windows.activeApp) : "Finder"
+
     readonly property var desktopMenus: [
         { label: "File", children: root.newWindowItems() },
         { label: "Window", children: root.windowItems() }
@@ -285,6 +292,30 @@ Window {
                     anchors.fill: parent
                     onClicked: root.toggleMenu(
                         appleTitle.mapToItem(root.contentItem, 0, 0).x, -1, true)
+                }
+            }
+
+            Item {
+                width: root.theme.barSpacing
+                height: 1
+            }
+
+            // 앱 이름 자리 — 메뉴바의 첫 제목이다. 좌우 여백을 다른 제목과
+            // 똑같이 줘서, 6b에서 여기에 메뉴가 붙어도 자리가 움직이지 않게 한다.
+            // 아직 **누를 수 없다**: 붙일 메뉴가 없어서다 (6b가 만든다).
+            Item {
+                id: appNameTitle
+
+                height: parent.height
+                width: appNameLabel.width + 2 * root.theme.menuTitlePad
+
+                Text {
+                    id: appNameLabel
+                    anchors.centerIn: parent
+                    text: root.activeAppName
+                    color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: root.theme.fontSize
                 }
             }
 
