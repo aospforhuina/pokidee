@@ -35,6 +35,7 @@
 
 #include "appmenu-server-protocol.h"
 #include "pokidee-appmenu-server-protocol.h"
+#include "pokidee-session-server-protocol.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
 enum pokidee_cursor_mode {
@@ -2271,6 +2272,40 @@ static void appmenu_bind(struct wl_client *client, void *data, uint32_t version,
 	wl_resource_set_implementation(resource, &appmenu_manager_impl, data, NULL);
 }
 
+/* 셸이 "세션을 끝내라"고 요청하는 통로 (protocol/pokidee-session-v1.xml).
+ *
+ * 방향이 appmenu와 반대다 — 저쪽은 컴포지터가 셸에 밀어주는 이벤트뿐이고,
+ * 이쪽은 셸이 보내는 요청뿐이다. 그래서 appmenu_shells 같은 리스트를 두지
+ * 않는다: 컴포지터가 셸로 보낼 것이 없으므로 클라이언트별로 들고 있을 상태가
+ * 없다.
+ *
+ * 이 요청이 있어야 하는 이유: 컴포지터를 끝내는 일은 컴포지터만 할 수 있다.
+ * 셸이 할 수 있는 것은 pkill로 프로세스를 죽이는 것뿐인데, 그러면 앱이 저장할
+ * 틈도 없이 연결이 끊긴다. */
+static void session_handle_logout(struct wl_client *client,
+		struct wl_resource *resource) {
+	(void)client;
+	struct pokidee_server *server = wl_resource_get_user_data(resource);
+	wlr_log(WLR_INFO, "session: logout requested (windows=%d)",
+		wl_list_length(&server->toplevels));
+}
+
+static const struct pokidee_session_v1_interface session_impl = {
+	.logout = session_handle_logout,
+};
+
+static void session_bind(struct wl_client *client, void *data, uint32_t version,
+		uint32_t id) {
+	struct wl_resource *resource = wl_resource_create(client,
+		&pokidee_session_v1_interface, version, id);
+	if (resource == NULL) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wlr_log(WLR_DEBUG, "session: shell bound (v%u)", version);
+	wl_resource_set_implementation(resource, &session_impl, data, NULL);
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(WLR_DEBUG, NULL);
 	char *startup_cmd = NULL;
@@ -2436,6 +2471,10 @@ int main(int argc, char *argv[]) {
 	/* 그 주소를 셸에 밀어줄 통로. KDE 프로토콜에 이벤트가 없어서 따로 만든다. */
 	wl_global_create(server.wl_display, &pokidee_appmenu_v1_interface, 1,
 		&server, appmenu_shell_bind);
+	/* 반대 방향 — 셸이 컴포지터에게 세션을 끝내달라고 요청하는 통로. 로그아웃이
+	 * pkill이 아니라 이걸 타야 앱이 저장할 틈을 얻는다. */
+	wl_global_create(server.wl_display, &pokidee_session_v1_interface, 1,
+		&server, session_bind);
 
 	/*
 	 * Creates a cursor, which is a wlroots utility for tracking the cursor

@@ -4,6 +4,8 @@ compositor/appmenu-server-protocol.h
 compositor/appmenu-protocol.c
 compositor/pokidee-appmenu-server-protocol.h
 compositor/pokidee-appmenu-protocol.c
+compositor/pokidee-session-server-protocol.h
+compositor/pokidee-session-protocol.c
 shell/pokidee-shell
 shell/main.moc
 # wayland-scanner가 shell/protocol의 XML에서 만든다

@@ -31,8 +31,16 @@ pokidee-appmenu-server-protocol.h: protocol/pokidee-appmenu-v1.xml
 pokidee-appmenu-protocol.c: protocol/pokidee-appmenu-v1.xml
 	$(WAYLAND_SCANNER) private-code $< $@
 
+# 셸이 보내는 요청만 있는 프로토콜. appmenu와 마찬가지로 우리가 유일한
+# 구현이라 private-code가 필요하다.
+pokidee-session-server-protocol.h: protocol/pokidee-session-v1.xml
+	$(WAYLAND_SCANNER) server-header $< $@
+pokidee-session-protocol.c: protocol/pokidee-session-v1.xml
+	$(WAYLAND_SCANNER) private-code $< $@
+
 src/pokidee.o: src/pokidee.c wlr-layer-shell-unstable-v1-protocol.h \
-		appmenu-server-protocol.h pokidee-appmenu-server-protocol.h
+		appmenu-server-protocol.h pokidee-appmenu-server-protocol.h \
+		pokidee-session-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -DWLR_USE_UNSTABLE -o $@
 
 appmenu-protocol.o: appmenu-protocol.c appmenu-server-protocol.h
@@ -41,13 +49,18 @@ appmenu-protocol.o: appmenu-protocol.c appmenu-server-protocol.h
 pokidee-appmenu-protocol.o: pokidee-appmenu-protocol.c pokidee-appmenu-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
 
-pokidee: src/pokidee.o appmenu-protocol.o pokidee-appmenu-protocol.o
+pokidee-session-protocol.o: pokidee-session-protocol.c pokidee-session-server-protocol.h
+	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
+
+pokidee: src/pokidee.o appmenu-protocol.o pokidee-appmenu-protocol.o \
+		pokidee-session-protocol.o
 	$(CC) $^ -g -Werror $(CFLAGS) $(LDFLAGS) $(LIBS) -o $@
 
 clean:
 	rm -f pokidee src/pokidee.o appmenu-protocol.o appmenu-protocol.c \
 		pokidee-appmenu-protocol.o pokidee-appmenu-protocol.c \
+		pokidee-session-protocol.o pokidee-session-protocol.c \
 		wlr-layer-shell-unstable-v1-protocol.h appmenu-server-protocol.h \
-		pokidee-appmenu-server-protocol.h
+		pokidee-appmenu-server-protocol.h pokidee-session-server-protocol.h
 
 .PHONY: all clean
