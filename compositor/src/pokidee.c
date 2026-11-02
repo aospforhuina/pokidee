@@ -176,6 +176,8 @@ struct pokidee_toplevel {
 	struct wl_listener request_fullscreen;
 	struct wl_listener foreign_activate;
 	struct wl_listener foreign_close;
+	struct wl_listener foreign_minimize;
+	struct wl_listener foreign_maximize;
 	struct wl_listener set_title;
 	struct wl_listener set_app_id;
 	/* Where this window's menu lives on the session bus, if the client has told
@@ -1293,6 +1295,10 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	 * anyway. Destroying it is also what tells the shell the window closed. */
 	wl_list_remove(&toplevel->foreign_activate.link);
 	wl_list_remove(&toplevel->foreign_close.link);
+	/* The handle asserts that every request_* listener list is empty when it is
+	 * destroyed, so these two have to go with the others or every exit aborts. */
+	wl_list_remove(&toplevel->foreign_minimize.link);
+	wl_list_remove(&toplevel->foreign_maximize.link);
 	wlr_foreign_toplevel_handle_v1_destroy(toplevel->handle);
 
 	/* The window tree is ours (wlroots only owns the surface tree inside it),
@@ -1717,6 +1723,26 @@ static void foreign_toplevel_request_close(struct wl_listener *listener,
 	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 }
 
+/* The shell asking to hide or show a window (the app menu's Hide / Show All).
+ * Only a client's protocol request emits these — our own
+ * wlr_foreign_toplevel_handle_v1_set_minimized/maximized (which announce the
+ * state to the shell) do not, so there is no echo back to us. */
+static void foreign_toplevel_request_minimize(struct wl_listener *listener,
+		void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_minimize);
+	struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
+	toplevel_set_minimized(toplevel, event->minimized);
+}
+
+static void foreign_toplevel_request_maximize(struct wl_listener *listener,
+		void *data) {
+	struct pokidee_toplevel *toplevel =
+		wl_container_of(listener, toplevel, foreign_maximize);
+	struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
+	toplevel_set_maximized(toplevel, event->maximized);
+}
+
 static void foreign_toplevel_set_title(struct wl_listener *listener, void *data) {
 	struct pokidee_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_title);
@@ -1907,6 +1933,12 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 		&toplevel->foreign_activate);
 	toplevel->foreign_close.notify = foreign_toplevel_request_close;
 	wl_signal_add(&toplevel->handle->events.request_close, &toplevel->foreign_close);
+	toplevel->foreign_minimize.notify = foreign_toplevel_request_minimize;
+	wl_signal_add(&toplevel->handle->events.request_minimize,
+		&toplevel->foreign_minimize);
+	toplevel->foreign_maximize.notify = foreign_toplevel_request_maximize;
+	wl_signal_add(&toplevel->handle->events.request_maximize,
+		&toplevel->foreign_maximize);
 	toplevel->set_title.notify = foreign_toplevel_set_title;
 	wl_signal_add(&xdg_toplevel->events.set_title, &toplevel->set_title);
 	toplevel->set_app_id.notify = foreign_toplevel_set_app_id;
