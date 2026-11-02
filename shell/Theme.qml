@@ -56,16 +56,36 @@ QtObject {
 
     // ---- 호버 라벨 (앱 이름) ----
     // 실측: new-ref-11-2/hover-on-mail.png (Mail 아이콘 위에 뜬 말풍선).
-    // 풍선 53x26, 바탕 #2d2d2d, 1px #c0c0c0 테두리, 아래 가운데에 45도 꼬리.
-    // 꼬리는 풍선 아래 테두리를 뚫고 이어진다 — 그 폭(13px)만큼 테두리가 끊긴다.
+    // 풍선 53x26, 바탕 #2d2d2d, 1px #c0c0c0 테두리, 그 바깥 1px 검정 그림자,
+    // 아래 가운데에 45도 꼬리. 꼬리 끝은 뾰족하지 않고 반지름 2px로 둥글다.
+    //
+    // 풍선·꼬리·그림자를 Dock.qml의 Canvas 하나가 한 붓으로 그린다. 조각으로
+    // 나눠 그리면 꼬리와 풍선이 만나는 자리에서 테두리가 어긋난다 — 사각형을
+    // 45도 돌려 꼬리를 만들고 풍선 아래 선을 지우던 예전 방식은, 지운 폭이
+    // 꼬리보다 넓어 선이 끊겨 보였다 (사용자 실측).
+    //
+    // labelGap은 독 위 모서리부터 **풍선 아래**까지다 (실측: 풍선 바닥 y=45,
+    // 독 위 모서리 y=63 → 18). 풍선 아래에는 꼬리와 그림자가 더 있으므로
+    // Dock.qml이 그만큼 앵커에서 빼 준다.
     readonly property color labelSurface: "#2d2d2d"
     readonly property color labelBorder: "#c0c0c0"
+    readonly property color labelShadow: "#000000" // 테두리 바깥 1px (실측: 순수 검정)
     readonly property int labelHeight: 26
     readonly property int labelPadH: 13
     readonly property int labelRadius: 4
     readonly property int labelFontSize: 12
-    readonly property int labelTail: 10 // 꼬리 정사각형 한 변 (45도 돌려 아래 절반만 내놓는다)
-    readonly property int labelGap: 18  // 독 위 모서리부터 풍선 아래까지
+    // 꼬리 반폭 = 아래로 내려가는 높이 (45도 변). 실측: 풍선 아래 테두리
+    // (y=45,46)를 지나 y=47에서 폭 14로 시작한다 — 반폭 7이다. 렌더해 대조해도
+    // 7이 그 줄을 그대로 재현한다 (tools/qmlrender/label-example.qml).
+    readonly property int labelTail: 7
+    // 꼬리 끝 둥글기. 2면 꼬리가 마름모로 뾰족해 "각져" 보인다(사용자 실측) —
+    // 3이면 폭 14·12·10·8 다음에 7로 끝나 레퍼런스의 둥근 끝과 맞는다.
+    readonly property int labelTailTip: 3
+    readonly property int labelGap: 18  // 독 위 모서리부터 풍선 아래까지 (실측)
+    // 그림자가 바깥으로 나가는 폭. Canvas는 아이템 경계 밖에 그릴 수 없으므로
+    // (잘린다) 이만큼 안쪽에 풍선을 그리고 그 띠를 그림자에 내준다. Dock은
+    // 표면 높이(labelArea)를 잡을 때도 이 값을 써야 한다.
+    readonly property int labelSlack: 2
 
     // ---- 메뉴 드롭다운 ----
     // 값은 레퍼런스 실측이다 (refs/mojave/screenshots/findermenus.png, Finder File 메뉴).

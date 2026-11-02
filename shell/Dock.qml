@@ -51,11 +51,58 @@ Window {
     readonly property int reservedHeight: root.theme.iconSize + 2 * root.theme.dockPad
 
     // 독 위에 라벨이 뜨는 만큼의 높이. 표면은 [라벨 영역][독] 두 칸이다.
-    readonly property int labelArea: root.theme.labelGap + root.theme.labelHeight
+    // Canvas는 아이템 경계 밖에 그릴 수 없어(잘린다) 라벨 아이템이 풍선보다
+    // 위아래로 labelSlack만큼 크다 — 그만큼 표면도 높아야 첫 줄이 안 잘린다.
+    readonly property int labelArea:
+        root.theme.labelGap + root.theme.labelHeight + root.theme.labelSlack
 
-    // 화면에서 표면이 차지하는 전체 높이. 창 배치에 쓰는 exclusionZone은 독
-    // 높이(reservedHeight)뿐이다 — 라벨 영역까지 비우면 창이 33px 더 뜬다.
+    // 화면에서 표시하는 표면의 전체 높이. 창 배치에 쓰는 exclusionZone은 독
+    // 높이(reservedHeight)뿐이다 — 라벨 영역까지 비우면 창이 그만큼 더 뜬다.
     readonly property int surfaceHeight: labelArea + reservedHeight
+
+    // 말풍선과 꼬리를 한 붓으로 그린다. 이음매가 없는 대신, 바깥 1px 검정
+    // 그림자와 그 안 1px 회색 테두리를 **stroke 두 번**으로 만든다 — 선은
+    // 경로를 중심으로 그려지므로 굵기 4를 먼저 검게, 굵기 2를 그 위에 회색으로
+    // 그리면 바깥 1px은 검정, 안쪽 1px은 회색으로 남는다. 마지막에 바탕을 채운다.
+    // 안쪽을 깎는 경로가 필요 없어 꼬리 모양도 그대로 살아 있다.
+    // 레퍼런스 실측과 대조한 값은 tools/qmlrender/label-example.qml에 있다.
+    function paintLabel(ctx, w, h) {
+        var slack = root.theme.labelSlack;
+        var x0 = slack, x1 = w - slack;
+        var y0 = slack, y1 = slack + root.theme.labelHeight;
+        var cx = w / 2;
+        var r = root.theme.labelRadius;
+        var half = root.theme.labelTail;
+        var tip = root.theme.labelTailTip;
+        var d = tip / Math.SQRT2; // 둥근 끝이 변에 닿는 거리
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.beginPath();
+        ctx.moveTo(x0 + r, y0);
+        ctx.lineTo(x1 - r, y0);
+        ctx.arcTo(x1, y0, x1, y0 + r, r);
+        ctx.lineTo(x1, y1 - r);
+        ctx.arcTo(x1, y1, x1 - r, y1, r);
+        ctx.lineTo(cx + half, y1);
+        ctx.lineTo(cx + d, y1 + half - d);
+        ctx.arcTo(cx, y1 + half, cx - d, y1 + half - d, tip);
+        ctx.lineTo(cx - half, y1);
+        ctx.lineTo(x0 + r, y1);
+        ctx.arcTo(x0, y1, x0, y1 - r, r);
+        ctx.lineTo(x0, y0 + r);
+        ctx.arcTo(x0, y0, x0 + r, y0, r);
+        ctx.closePath();
+
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = root.theme.labelShadow;
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = root.theme.labelBorder;
+        ctx.stroke();
+        ctx.fillStyle = root.theme.labelSurface;
+        ctx.fill();
+    }
 
     readonly property int launcherWidth:
         apps.launchable.length * root.theme.iconSize
@@ -173,17 +220,34 @@ Window {
                 // measured from the dock's top edge and has to step over the
                 // icon's own top padding (dockPad) as well.
                 //
-                // 말풍선 하나를 통째로 담는 Item이다. 꼬리와 이음매까지 같이
-                // 페이드시키려면 조각마다 opacity를 주는 대신 한 겹으로 묶어야
-                // 한다 — 조각마다 주면 서로 다른 시점에 사라져 깜빡인다.
+                // 풍선·꼬리·그림자를 Canvas 하나가 한 붓으로 그린다. 조각을
+                // 나눠 그리면 꼬리와 풍선이 만나는 자리에서 테두리가 어긋난다 —
+                // 전에는 45도 돌린 사각형으로 꼬리를 만들고 그 위를 덮어 풍선의
+                // 아래 선을 지웠는데, 지운 폭이 꼬리보다 넓어 선이 끊겨 보였다
+                // (사용자 실측). 한 경로로 이어 그리면 이음매 자체가 없다.
+                //
+                // 크기에 labelSlack을 두 번 더하는 이유: Canvas는 아이템 밖으로
+                // 그릴 수 없다(잘린다). 그림자가 나가는 만큼을 아이템 안쪽에 둔다.
+                // 폭·높이를 정수로 맞추는 것도 필수다 — 소수점이면 1px 선이 두
+                // 줄로 번진다 (검증: tools/qmlrender/label-example.qml).
                 Item {
                     id: label
 
+                    readonly property int slack: root.theme.labelSlack
+
+                    // 풍선 아래가 아이콘 위에서 (labelGap + slack - tip)만큼 위에
+                    // 오게 한다 — labelSlack은 그림자가 아이템 안에서 나가는
+                    // 여백이고, 꼬리 끝은 아이템 아래에서 tip / √2 위에 있다.
+                    // 그래야 꼬리 끝과 아이콘 위 사이가 실측(9px)과 맞는다.
+                    // (Frame(childrenRect)로 렌더해 확인: 풍선 아래와 아이콘 위
+                    //  사이가 18px로 labelGap과 정확히 같고, 꼬리 끝은 9.6px 위다.)
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.top
-                    anchors.bottomMargin: root.theme.dockPad + root.theme.labelGap
-                    width: labelText.width + 2 * root.theme.labelPadH
-                    height: root.theme.labelHeight
+                    anchors.bottomMargin: root.theme.labelGap + label.slack
+                        - root.theme.labelTailTip / Math.SQRT2
+                    width: Math.round(labelText.width) + 2 * root.theme.labelPadH
+                        + 2 * label.slack
+                    height: root.theme.labelHeight + root.theme.labelTail + 2 * label.slack
                     opacity: hovered.hovered ? 1 : 0
                     visible: opacity > 0
 
@@ -191,55 +255,16 @@ Window {
                         NumberAnimation { duration: root.theme.durationFade }
                     }
 
-                    Rectangle {
-                        id: bubble
-
+                    Canvas {
                         anchors.fill: parent
-                        radius: root.theme.labelRadius
-                        color: root.theme.labelSurface
-                        border.width: 1
-                        border.color: root.theme.labelBorder
-                    }
-
-                    // 꼬리. 정사각형을 45도 돌려 아래 절반만 내놓는다.
-                    //
-                    // 풍선 **다음에** 그린다. 위 절반을 풍선이 덮는 대신 꼬리가
-                    // 풍선의 아래 테두리 위를 덮어 그 자리를 지운다 — 꼬리와 풍선이
-                    // 만나는 자리가 꼬리의 45도 변과 나란해져 선이 어긋나지 않는다.
-                    //
-                    // 전에는 꼬리를 풍선 밑에 깔고 그 자리를 가로 15px 사각형으로
-                    // 덮었다. 꼬리의 실제 폭은 그 줄에서 12px이라 양옆으로 1.4px씩
-                    // 선이 지워졌고, 그 틈이 꼬리 옆에서 선이 끊긴 것으로 보였다
-                    // (사용자 실측). 자르는 자리를 꼬리 모양에 맞추면 틈이 없다.
-                    Item {
-                        id: labelTail
-
-                        anchors.horizontalCenter: bubble.horizontalCenter
-                        anchors.top: bubble.bottom
-                        // 테두리 한 줄까지 덮어야 한다. 그 줄 위에서 자르면 풍선의
-                        // 아래 선이 꼬리 밑동을 가로지른다.
-                        anchors.topMargin: -1
-                        width: 2 * root.theme.labelTail
-                        height: root.theme.labelTail
-                        clip: true
-
-                        Rectangle {
-                            // 회전은 사각형의 중심을 축으로 돈다. 중심을 풍선의 바닥
-                            // 줄에 두어야 아래 절반만 남는다 (y=1이 그 줄이다).
-                            x: (parent.width - width) / 2
-                            y: 1 - root.theme.labelTail / 2
-                            width: root.theme.labelTail
-                            height: root.theme.labelTail
-                            rotation: 45
-                            color: root.theme.labelSurface
-                            border.width: 1
-                            border.color: root.theme.labelBorder
-                        }
+                        onPaint: root.paintLabel(getContext("2d"), width, height)
                     }
 
                     Text {
                         id: labelText
-                        anchors.centerIn: bubble
+                        anchors.centerIn: parent
+                        // 글자는 꼬리가 아니라 풍선 가운데에 온다.
+                        anchors.verticalCenterOffset: -root.theme.labelTail / 2
                         text: icon.name
                         color: root.theme.textPrimary
                         font.family: root.theme.fontFamily
