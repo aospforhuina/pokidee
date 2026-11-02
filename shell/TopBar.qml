@@ -295,14 +295,15 @@ Window {
                 }
             }
 
-            Item {
-                width: root.theme.barSpacing
-                height: 1
-            }
-
             // 앱 이름 자리 — 메뉴바의 첫 제목이다. 좌우 여백을 다른 제목과
             // 똑같이 줘서, 6b에서 여기에 메뉴가 붙어도 자리가 움직이지 않게 한다.
             // 아직 **누를 수 없다**: 붙일 메뉴가 없어서다 (6b가 만든다).
+            //
+            // 사과 자리와의 사이에 barSpacing을 두지 않는다. 레퍼런스 실측
+            // (more-detail-on-top-bar.png): 사과 글리프 x=21..32, "Finder" x=55..97,
+            // "File" x=117..137 — **사이 간격이 전부 20px 남짓으로 같다.**
+            // 제목들이 서로 붙어 있고 좌우 여백(menuTitlePad 10)으로만 나뉘는
+            // 것과 같은 구조다. 사과 자리만 따로 띄우면 그 자리만 40px이 된다.
             Item {
                 id: appNameTitle
 
@@ -317,11 +318,6 @@ Window {
                     font.family: root.theme.fontFamily
                     font.pixelSize: root.theme.fontSize
                 }
-            }
-
-            Item {
-                width: root.theme.barSpacing
-                height: 1
             }
 
             // 제목끼리는 붙여 놓는다 — macOS는 사이를 띄우지 않고 각 제목의
