@@ -39,6 +39,9 @@ QtObject {
     readonly property int barHeight: 22
     readonly property int barPadding: 21 // 실측 좌 21, 우 24
     readonly property int barSpacing: 20 // 실측 19~21
+    // 애플로고 자리. 레퍼런스는 사과 글리프(실측 폭 11)인데 자산이 없어 흰 원으로
+    // 둔다 (사용자 요청). 원 지름만 여기서 정한다 — 아이콘이 오면 이 값을 지운다.
+    readonly property int appleMarkSize: 12
 
     // ---- 독 ----
     readonly property int iconSize: 56   // 실측. 아이콘이 타일을 꽉 채운다

@@ -256,27 +256,27 @@ Window {
             height: parent.height
             spacing: 0
 
-            // 애플로고 자리. 아이콘은 나중에 받기로 했으므로(사용자) 지금은 이름을
-            // 쓴다 — 자리와 동작이 먼저다. 아이콘이 오면 이 Text가 Image로 바뀐다.
+            // 애플로고 자리. 아이콘 자산이 오기 전까지는 흰 원 하나만 둔다 (사용자
+            // 요청) — 글자로 두면 로고가 아니라 앱 이름처럼 읽힌다. 아이콘이 오면
+            // 이 Rectangle이 Image로 바뀐다.
             Item {
                 id: appleTitle
 
                 height: parent.height
-                width: appleLabel.width + 2 * root.theme.menuTitlePad
+                width: appleMark.width + 2 * root.theme.menuTitlePad
 
                 Rectangle {
                     anchors.fill: parent
                     color: root.appleOpen ? root.theme.menuHighlight : "transparent"
                 }
 
-                Text {
-                    id: appleLabel
+                Rectangle {
+                    id: appleMark
                     anchors.centerIn: parent
-                    text: "Pokidee"
+                    width: root.theme.appleMarkSize
+                    height: width
+                    radius: width / 2
                     color: root.theme.textPrimary
-                    font.family: root.theme.fontFamily
-                    font.pixelSize: root.theme.fontSize
-                    font.bold: true
                 }
 
                 MouseArea {
