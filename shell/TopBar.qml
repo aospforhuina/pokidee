@@ -386,7 +386,11 @@ Window {
         id: dropdown
 
         visible: root.openIndex >= 0 || root.appleOpen
-        x: root.openX
+        // 제목의 파란 하이라이트보다 1px 왼쪽에서 시작한다. 실측: 하이라이트가
+        // x=45..106일 때 패널의 검은 세로 선은 x=44에 있다 — **패널의 안쪽**이
+        // 제목의 왼쪽 끝과 맞는다. 패널 테두리를 제목 끝에 맞추면 안쪽이 1px
+        // 오른쪽으로 밀려 제목과 어긋나 보인다 (사용자 실측).
+        x: root.openX - 1
         y: root.theme.barHeight
         width: root.theme.menuWidth
         height: root.dropdownHeight
@@ -407,11 +411,15 @@ Window {
             radius: root.theme.menuRadius
         }
 
+        // 안쪽 모서리 반지름은 바깥보다 **1 작아야** 한다. 같은 값으로 두면 두
+        // 원호가 같은 중심을 갖지 못해 아래 모서리에서 검은 띠가 45도 방향으로
+        // 0.7px까지 얇아진다 — 1px 선이어야 할 자리가 뭉개진 회색으로 보인다
+        // (사용자 실측). 1 작게 두면 두 원호가 같은 중심이라 어디서나 1px다.
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
             color: root.theme.menuSurface
-            radius: root.theme.menuRadius
+            radius: root.theme.menuRadius - 1
         }
 
         // 위쪽 모서리를 각지게. 테두리 색으로 한 번 덮어 위 테두리를 곧게 펴고,
