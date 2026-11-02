@@ -108,6 +108,11 @@ struct pokidee_server {
 	/* All running animations, and the one timer that drives them. */
 	struct wl_list anims;
 	struct wl_event_source *anim_timer;
+
+	/* A logout is in flight: every window has been asked to close. The session
+	 * ends when they are gone, or when logout_timer gives up on them. */
+	bool logout_pending;
+	struct wl_event_source *logout_timer;
 };
 
 struct pokidee_layer_surface {
@@ -252,6 +257,8 @@ static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
 static void decoration_apply_mode(struct pokidee_decoration *decoration);
 static struct pokidee_toplevel *toplevel_from_xdg(
 		struct wlr_xdg_toplevel *xdg_toplevel);
+/* Called where a window leaves server->toplevels — see the definition. */
+static void session_logout_check(struct pokidee_server *server);
 
 /* Window animations: a short vertical slide, nothing else.
  *
@@ -267,6 +274,12 @@ static struct pokidee_toplevel *toplevel_from_xdg(
 /* How far below its resting place a window starts, and how far towards the dock
  * it slides when minimized. */
 #define ANIM_SLIDE_PX 24
+
+/* How long a logging-out window gets to close itself before we stop waiting.
+ * Not a grace period for a human: an application that asks "are you sure?" will
+ * not be answered in any timeout worth waiting for. The point is only that the
+ * session cannot hang forever on a window that ignores the close request. */
+#define LOGOUT_TIMEOUT_MS 5000
 
 struct pokidee_anim;
 
@@ -1208,6 +1221,8 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 		unfocus_toplevel(toplevel->server);
 	}
 	wl_list_remove(&toplevel->link);
+	/* 이 창이 목록에서 빠지는 유일한 자리라, 로그아웃이 끝났는지도 여기서 본다. */
+	session_logout_check(toplevel->server);
 }
 
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
@@ -2286,8 +2301,26 @@ static void session_handle_logout(struct wl_client *client,
 		struct wl_resource *resource) {
 	(void)client;
 	struct pokidee_server *server = wl_resource_get_user_data(resource);
+	if (server->logout_pending) {
+		return;
+	}
 	wlr_log(WLR_INFO, "session: logout requested (windows=%d)",
 		wl_list_length(&server->toplevels));
+
+	/* Ask every window to close, rather than pulling the display out from under
+	 * them: this is the chance to save that pkill never gave. */
+	struct pokidee_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
+	}
+
+	/* Nothing to wait for. */
+	if (wl_list_empty(&server->toplevels)) {
+		wl_display_terminate(server->wl_display);
+		return;
+	}
+	server->logout_pending = true;
+	wl_event_source_timer_update(server->logout_timer, LOGOUT_TIMEOUT_MS);
 }
 
 static const struct pokidee_session_v1_interface session_impl = {
@@ -2304,6 +2337,25 @@ static void session_bind(struct wl_client *client, void *data, uint32_t version,
 	}
 	wlr_log(WLR_DEBUG, "session: shell bound (v%u)", version);
 	wl_resource_set_implementation(resource, &session_impl, data, NULL);
+}
+
+/* A window left; if it was the last one, the logout it was waiting on is done.
+ * Called from xdg_toplevel_unmap, the only place a window leaves the list. */
+static void session_logout_check(struct pokidee_server *server) {
+	if (!server->logout_pending || !wl_list_empty(&server->toplevels)) {
+		return;
+	}
+	wlr_log(WLR_INFO, "session: every window closed, logging out");
+	wl_display_terminate(server->wl_display);
+}
+
+/* The other way a logout ends: we stopped waiting. See LOGOUT_TIMEOUT_MS. */
+static int session_logout_timeout(void *data) {
+	struct pokidee_server *server = data;
+	wlr_log(WLR_INFO, "session: logout timed out, %d window(s) never closed",
+		wl_list_length(&server->toplevels));
+	wl_display_terminate(server->wl_display);
+	return 0;
 }
 
 int main(int argc, char *argv[]) {
@@ -2385,6 +2437,10 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.anims);
 	server.anim_timer = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display), anim_tick, &server);
+	/* Armed only while a logout is waiting on windows to close themselves. */
+	server.logout_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display), session_logout_timeout,
+		&server);
 
 	/* Creates an output layout, which a wlroots utility for working with an
 	 * arrangement of screens in a physical layout. */
@@ -2571,6 +2627,7 @@ int main(int argc, char *argv[]) {
 	/* Every animation holds a toplevel pointer, and the clients that owned them
 	 * are gone; nothing may tick again. */
 	wl_event_source_remove(server.anim_timer);
+	wl_event_source_remove(server.logout_timer);
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
