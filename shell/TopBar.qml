@@ -298,9 +298,16 @@ Window {
         color: root.theme.barSurface
 
         // 왼쪽: 앱 이름 + 메뉴 제목.
+        //
+        // `barPadding`(21)은 **글리프**의 왼쪽 끝이다 (레퍼런스 실측). 그런데
+        // Row의 leftMargin은 **항목 상자**의 왼쪽 끝이라, 상자의 좌우 여백
+        // (menuTitlePad)만큼 당겨야 글리프가 barPadding에 온다. 안 당기면
+        // 글리프가 21이 아니라 31에 서고, 뒤따르는 제목이 전부 10px 밀린다
+        // (실측: 사과 클릭 레퍼런스에서 글리프 x=21..33, "Finder" x=55..97,
+        //  "File" x=117..137 — 우리는 31 / 65 / 127이었다).
         Row {
             anchors.left: parent.left
-            anchors.leftMargin: root.theme.barPadding
+            anchors.leftMargin: root.theme.barPadding - root.theme.menuTitlePad
             anchors.top: parent.top
             height: parent.height
             spacing: 0
@@ -339,11 +346,13 @@ Window {
             // 따로 그리지 않는 이유는 인덱스를 두 벌로 만들지 않기 위해서다:
             // 하이라이트·드롭다운 위치·열린 메뉴가 전부 같은 index를 쓴다.
             //
-            // 사과 자리와의 사이에 barSpacing을 두지 않는다. 레퍼런스 실측
-            // (more-detail-on-top-bar.png): 사과 글리프 x=21..32, "Finder" x=55..97,
-            // "File" x=117..137 — **사이 간격이 전부 20px 남짓으로 같다.**
-            // 제목들이 서로 붙어 있고 좌우 여백(menuTitlePad 10)으로만 나뉘는
-            // 것과 같은 구조다. 사과 자리만 따로 띄우면 그 자리만 40px이 된다.
+            // 사과 자리와의 사이에 barSpacing을 두지 않는다 — **사과 자리도
+            // 제목 중 하나다.** 레퍼런스의 하이라이트 상자 실측
+            // (apple logo clicked.png · finder-dropmenu-clicked-on-finder.png):
+            // 사과 상자 x=10..44, Finder 상자 x=45..106으로 **맞붙어 있다.**
+            // 글자만 보면 사과 글리프 x=21..33, "Finder" x=55..97,
+            // "File" x=117..137 — 사이 간격이 전부 20px 남짓으로 같다.
+            // 사과 자리만 따로 띄우면 그 자리만 40px이 된다.
             //
             // 제목끼리도 붙여 놓는다 — macOS는 사이를 띄우지 않고 각 제목의
             // 좌우 여백(menuTitlePad)으로만 나눈다.
