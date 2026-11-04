@@ -44,7 +44,7 @@ make -C "$ROOT/shell" 2>&1 | tee -a "$LOG" || fail "셸 빌드"
 
 echo "=== run (컴포지터 + Dock) ==="
 cd "$ROOT/compositor"
-# 이 VM의 가상 GPU(bochs)는 실제 화면(1920x1080)보다 작은 1280x800을 EDID의
+# 이 VM의 가상 GPU(virtio-gpu)는 실제 화면(1920x1080)보다 작은 1280x800을 EDID의
 # "최우선" 모드로 알려준다. 그래서 모드를 직접 지정한다. 실기에서는 지운다.
 POKIDEE_OUTPUT_MODE=1920x1080 ./pokidee -s "$ROOT/session.sh" 2>&1 | tee -a "$LOG"
 
