@@ -28,7 +28,14 @@ QtObject {
 
     // ---- 색 ----
     // 메뉴바와 독은 서로 다른 회색이다 (실측).
-    readonly property color barSurface: "#252525"  // 메뉴바 배경
+    //
+    // #222222인 이유: 예전에 받은 macostopbar.png(1920x33 크롭)는 #252525를
+    // 주는데, **직접 찍은 스크린샷 7장이 모두 (34,34,34) = #222222다**
+    // (only-finder / back_on_safari-… / more-detail-on-top-bar /
+    // maco-style-notification-and-topbar / apple logo clicked /
+    // finder-dropmenu-clicked-on-finder / only-note-but-safari-and-finder-is-running).
+    // 같은 기기에서 찍힌 쪽이 목표에 가깝다.
+    readonly property color barSurface: "#222222"  // 메뉴바 배경
     readonly property color dockSurface: "#0f0f0f" // 독 바탕
     readonly property color dockTopEdge: "#b6b6b6" // 독 위 모서리 1px 하이라이트
     // dockTopEdge **바깥** 1px의 어두운 선. 독 둘레를 한 바퀴 돈다 (실측:
