@@ -57,9 +57,18 @@ QtObject {
     readonly property int barHeight: 22
     readonly property int barPadding: 21 // 실측 좌 21, 우 24
     readonly property int barSpacing: 20 // 실측 19~21
-    // 애플로고 자리. 레퍼런스는 사과 글리프(실측 폭 11)인데 자산이 없어 흰 원으로
-    // 둔다 (사용자 요청). 원 지름만 여기서 정한다 — 아이콘이 오면 이 값을 지운다.
-    readonly property int appleMarkSize: 12
+    // 로고 자리(레퍼런스의 사과 자리). 흰 원 대신 U+2726(✦)을 글자로 그린다
+    // (사용자 결정 2026-11-04). **글자 크기(pixelSize)다** — 원 지름이 아니다.
+    //
+    // 18인 이유: 레퍼런스의 사과 글리프는 잉크 폭 11이었다. 렌더해 재 보니 ✦는
+    // pixelSize 18에서 잉크 11x11로 그 폭에 맞는다 (16→9, 20→12, 22→12x14,
+    // 24→14). 세로로는 잉크 중심이 글자 상자의 중심에서 0.5px 위라 그냥 가운데
+    // 맞추면 된다.
+    //
+    // **Pretendard에 U+2726이 없다.** Qt가 폴백 폰트로 그린다 (개발 기계:
+    // DejaVu Sans). 네모(□)로 나오지는 않는 것을 렌더해 확인했지만, 모양과
+    // 굵기는 폴백 폰트의 것이라 그 폰트가 없는 기기에서는 안 나올 수 있다.
+    readonly property int appleMarkSize: 18
 
     // ---- 독 ----
     readonly property int iconSize: 56   // 실측. 아이콘이 타일을 꽉 채운다

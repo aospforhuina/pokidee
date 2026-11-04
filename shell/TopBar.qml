@@ -317,9 +317,9 @@ Window {
             height: parent.height
             spacing: 0
 
-            // 애플로고 자리. 아이콘 자산이 오기 전까지는 흰 원 하나만 둔다 (사용자
-            // 요청) — 글자로 두면 로고가 아니라 앱 이름처럼 읽힌다. 아이콘이 오면
-            // 이 Rectangle이 Image로 바뀐다.
+            // 로고 자리(레퍼런스의 사과 자리). 흰 원 대신 U+2726(✦)을 그린다
+            // (사용자 결정 2026-11-04). 슬롯 폭은 글자의 advance width에 좌우
+            // menuTitlePad를 더한 것 — 레퍼런스도 사과 글리프 좌우로 11/11이었다.
             Item {
                 id: appleTitle
 
@@ -331,13 +331,14 @@ Window {
                     color: root.appleOpen ? root.theme.menuHighlight : "transparent"
                 }
 
-                Rectangle {
+                // 크기와 폴백 폰트 이야기는 Theme.qml의 appleMarkSize에 있다.
+                Text {
                     id: appleMark
                     anchors.centerIn: parent
-                    width: root.theme.appleMarkSize
-                    height: width
-                    radius: width / 2
+                    text: "\u2726"
                     color: root.theme.textPrimary
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: root.theme.appleMarkSize
                 }
 
                 MouseArea {
