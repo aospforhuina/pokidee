@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// Pokidee 상단바 — macOS 메뉴바 자리.
+// Perennis 상단바 — macOS 메뉴바 자리.
 //
 // 왼쪽은 앱 이름과 **앞에 있는 창의 실제 메뉴**, 오른쪽은 상태 아이콘과 시계.
 // 메뉴는 컴포지터가 "지금 앞에 있는 창의 메뉴가 어디 있는지"를 밀어주면
@@ -9,7 +9,7 @@ pragma ComponentBehavior: Bound
 // macOS의 파인더 자리다. 전부 커스텀 드로잉이다.
 //
 // 표면 높이: 컴포지터는 layer surface를 첫 commit에서만 configure하므로
-// (pokidee.c의 layer_surface_handle_commit) 메뉴가 열릴 때 표면을 늘릴 방법이
+// (perennis.c의 layer_surface_handle_commit) 메뉴가 열릴 때 표면을 늘릴 방법이
 // 없다. 그래서 처음부터 띠 + 드롭다운 자리만큼 잡아 두고, 입력만 마스크로
 // 좁힌다 — Dock이 라벨 띠를 미리 확보해 두는 것과 같다. 창 배치에 쓰는
 // exclusionZone은 띠 높이 그대로다: 늘리면 창이 그만큼 아래에서 시작한다.
@@ -23,7 +23,7 @@ Window {
 
     required property QtObject theme
     required property QtObject apps
-    // "Pokidee 정보"가 띄우는 패널 (About.qml). 메뉴가 여는 것이라 참조를 들고 있다.
+    // "Perennis 정보"가 띄우는 패널 (About.qml). 메뉴가 여는 것이라 참조를 들고 있다.
     required property QtObject about
 
     // 화면 위쪽 전체 폭. 위/왼쪽/오른쪽을 모두 앵커해야 폭이 화면을 채운다.
@@ -108,7 +108,7 @@ Window {
     // 한국어면 같은 메뉴 안에서 언어가 섞인다 (사용자 요청).
     //
     // 로그아웃은 session.logout()으로 컴포지터에 부탁한다. pkill이 아니라 이걸 타야
-    // 창들이 정중히 닫히고 앱이 저장할 틈을 얻는다 (pokidee-session-v1).
+    // 창들이 정중히 닫히고 앱이 저장할 틈을 얻는다 (perennis-session-v1).
     // 재시작·종료·절전은 polkit 정책이 allow_active=yes라 암호 없이 동작한다 (VM 확인).
     readonly property var appleItems: [
         { label: "About This Mac", enabled: true, visible: true, separator: false,

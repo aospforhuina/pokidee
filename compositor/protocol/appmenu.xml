@@ -10,7 +10,7 @@
 
   이 인터페이스에는 **이벤트가 없다**. 전부 클라이언트→컴포지터 요청이라,
   컴포지터가 받은 주소를 셸에 밀어주려면 별도 프로토콜이 필요하다
-  (protocol/pokidee-appmenu-v1.xml).
+  (protocol/perennis-appmenu-v1.xml).
 -->
 <protocol name="appmenu">
   <copyright><![CDATA[

@@ -1,11 +1,11 @@
-// "Pokidee 정보" 패널 — macOS  메뉴의 "이 Mac에 관하여" 자리.
+// "Perennis 정보" 패널 — macOS  메뉴의 "이 Mac에 관하여" 자리.
 //
 // 창 관리가 없으므로 컴포지터가 창을 띄워줄 수 없다. 대신 화면 전체를 덮는
 // overlay layer surface 하나를 띄우고 가운데에 상자를 그린다: 창 없이도 "잠깐
 // 앞에 무언가 뜨는" 동작이 되고, 아무 데나 누르면 닫힌다.
 //
 // 처음에는 visible: false다. 숨은 채로 두는 게 안전한 이유: 컴포지터는 layer
-// surface를 **첫 commit에서만** configure하므로(pokidee.c의
+// surface를 **첫 commit에서만** configure하므로(perennis.c의
 // layer_surface_handle_commit) 처음부터 보이게 두면 화면을 늘 덮고 있게 된다.
 // Qt는 visible이 되는 순간에야 layer surface를 만들고 첫 commit을 하므로,
 // 나중에 켜도 그때 크기가 잡힌다.
@@ -62,7 +62,7 @@ Window {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Pokidee"
+                text: "Perennis"
                 color: root.theme.textPrimary
                 font.family: root.theme.fontFamily
                 font.pixelSize: root.theme.fontSizeIcon

@@ -24,7 +24,7 @@ Pretendard-Bold.otf
 
 ```sh
 mkdir -p ~/.local/share/fonts
-cp ~/pokidee/fonts/*.otf ~/.local/share/fonts/
+cp ~/perennis/fonts/*.otf ~/.local/share/fonts/
 fc-cache -f
 fc-list | grep -i pretendard   # 확인
 ```

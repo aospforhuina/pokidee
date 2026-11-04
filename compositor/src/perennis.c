@@ -34,17 +34,17 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "appmenu-server-protocol.h"
-#include "pokidee-appmenu-server-protocol.h"
-#include "pokidee-session-server-protocol.h"
+#include "perennis-appmenu-server-protocol.h"
+#include "perennis-session-server-protocol.h"
 
 /* For brevity's sake, struct members are annotated where they are used. */
-enum pokidee_cursor_mode {
-	POKIDEE_CURSOR_PASSTHROUGH,
-	POKIDEE_CURSOR_MOVE,
-	POKIDEE_CURSOR_RESIZE,
+enum perennis_cursor_mode {
+	PERENNIS_CURSOR_PASSTHROUGH,
+	PERENNIS_CURSOR_MOVE,
+	PERENNIS_CURSOR_RESIZE,
 };
 
-struct pokidee_server {
+struct perennis_server {
 	struct wl_display *wl_display;
 	struct wlr_backend *backend;
 	struct wlr_renderer *renderer;
@@ -92,8 +92,8 @@ struct pokidee_server {
 	struct wl_listener pointer_focus_change;
 	struct wl_listener request_set_selection;
 	struct wl_list keyboards;
-	enum pokidee_cursor_mode cursor_mode;
-	struct pokidee_toplevel *grabbed_toplevel;
+	enum perennis_cursor_mode cursor_mode;
+	struct perennis_toplevel *grabbed_toplevel;
 	double grab_x, grab_y;
 	struct wlr_box grab_geobox;
 	uint32_t resize_edges;
@@ -115,8 +115,8 @@ struct pokidee_server {
 	struct wl_event_source *logout_timer;
 };
 
-struct pokidee_layer_surface {
-	struct pokidee_server *server;
+struct perennis_layer_surface {
+	struct perennis_server *server;
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_layer_surface_v1 *scene;
 	struct wl_list link;
@@ -127,18 +127,18 @@ struct pokidee_layer_surface {
 	struct wl_listener destroy;
 };
 
-struct pokidee_output {
+struct perennis_output {
 	struct wl_list link;
-	struct pokidee_server *server;
+	struct perennis_server *server;
 	struct wlr_output *wlr_output;
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 };
 
-struct pokidee_toplevel {
+struct perennis_toplevel {
 	struct wl_list link;
-	struct pokidee_server *server;
+	struct perennis_server *server;
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	/* `scene_tree` is the whole window: the titlebar and the client surface
 	 * side by side. Moving, raising and hiding all act on it. */
@@ -161,7 +161,7 @@ struct pokidee_toplevel {
 	bool mapped;
 	/* Sliding into place after opening, or into/out of the dock when minimized.
 	 * The frame timer in the server drives every animation from `server->anims`. */
-	struct pokidee_anim *anim;
+	struct perennis_anim *anim;
 	/* The shell's view of this window. wlroots only carries the state around;
 	 * every field it holds is put there by us. */
 	struct wlr_foreign_toplevel_handle_v1 *handle;
@@ -182,10 +182,10 @@ struct pokidee_toplevel {
 	struct wl_listener set_app_id;
 	/* Where this window's menu lives on the session bus, if the client has told
 	 * us. NULL until set_address arrives. Owned by the compositor. */
-	struct pokidee_appmenu *appmenu;
+	struct perennis_appmenu *appmenu;
 };
 
-struct pokidee_popup {
+struct perennis_popup {
 	struct wlr_xdg_popup *xdg_popup;
 	struct wl_listener commit;
 	struct wl_listener destroy;
@@ -198,12 +198,12 @@ struct pokidee_popup {
  * `service`/`path` stay empty between create() and set_address() — the client
  * creates the object first and names the address second, and may never name one
  * at all (Firefox does this while its menu is still being built). */
-struct pokidee_appmenu {
+struct perennis_appmenu {
 	struct wl_resource *resource;
 	/* Needed to tell the shells about a new address even before this object
 	 * has been paired with its window. */
-	struct pokidee_server *server;
-	struct pokidee_toplevel *toplevel;
+	struct perennis_server *server;
+	struct perennis_toplevel *toplevel;
 	/* The surface we were created for. Kept only to know whether this object is
 	 * still about this toplevel — see appmenu_surface_destroy. */
 	struct wlr_surface *surface;
@@ -224,7 +224,7 @@ struct pokidee_appmenu {
 
 /* One xdg-decoration object, i.e. one client's answer to "who draws the title
  * bar?". We keep our own struct only to own the listeners. */
-struct pokidee_decoration {
+struct perennis_decoration {
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	bool mode_sent;      /* has the client been told server-side yet? */
 	struct wl_listener request_mode;
@@ -243,9 +243,9 @@ static int titlebar_button_x(int index) {
 	return TITLEBAR_BTN_MARGIN + index * (TITLEBAR_BTN + TITLEBAR_BTN_GAP);
 }
 
-struct pokidee_keyboard {
+struct perennis_keyboard {
 	struct wl_list link;
-	struct pokidee_server *server;
+	struct perennis_server *server;
 	struct wlr_keyboard *wlr_keyboard;
 
 	struct wl_listener modifiers;
@@ -253,19 +253,19 @@ struct pokidee_keyboard {
 	struct wl_listener destroy;
 };
 
-static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
+static void toplevel_set_maximized(struct perennis_toplevel *toplevel,
 		bool maximized);
-static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
+static void toplevel_set_minimized(struct perennis_toplevel *toplevel,
 		bool minimized);
-static void begin_interactive(struct pokidee_toplevel *toplevel,
-		enum pokidee_cursor_mode mode, uint32_t edges);
-static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
+static void begin_interactive(struct perennis_toplevel *toplevel,
+		enum perennis_cursor_mode mode, uint32_t edges);
+static struct perennis_decoration *decoration_for(struct perennis_server *server,
 		struct wlr_xdg_toplevel *xdg_toplevel);
-static void decoration_apply_mode(struct pokidee_decoration *decoration);
-static struct pokidee_toplevel *toplevel_from_xdg(
+static void decoration_apply_mode(struct perennis_decoration *decoration);
+static struct perennis_toplevel *toplevel_from_xdg(
 		struct wlr_xdg_toplevel *xdg_toplevel);
 /* Called where a window leaves server->toplevels — see the definition. */
-static void session_logout_check(struct pokidee_server *server);
+static void session_logout_check(struct perennis_server *server);
 
 /* Window animations: a short vertical slide, nothing else.
  *
@@ -288,19 +288,19 @@ static void session_logout_check(struct pokidee_server *server);
  * session cannot hang forever on a window that ignores the close request. */
 #define LOGOUT_TIMEOUT_MS 5000
 
-struct pokidee_anim;
+struct perennis_anim;
 
-static void anim_cancel(struct pokidee_toplevel *toplevel);
-static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
+static void anim_cancel(struct perennis_toplevel *toplevel);
+static void anim_start(struct perennis_toplevel *toplevel, int to_x, int to_y,
 		bool hide_at_end);
 
 /* Defined with the appmenu code, but the focus changes here are what the shell
  * needs to hear about — the menu bar follows keyboard focus. Pairing is here for
  * the same reason: focus is what puts a window on server->toplevels. */
-static void appmenu_notify_active(struct pokidee_server *server);
-static void appmenu_bind_window(struct pokidee_toplevel *toplevel);
+static void appmenu_notify_active(struct perennis_server *server);
+static void appmenu_bind_window(struct perennis_toplevel *toplevel);
 
-static void focus_toplevel(struct pokidee_toplevel *toplevel) {
+static void focus_toplevel(struct perennis_toplevel *toplevel) {
 	/* Note: this function only deals with keyboard focus. */
 	if (toplevel == NULL) {
 		return;
@@ -310,7 +310,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 	if (toplevel->minimized) {
 		toplevel_set_minimized(toplevel, false);
 	}
-	struct pokidee_server *server = toplevel->server;
+	struct perennis_server *server = toplevel->server;
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
@@ -328,7 +328,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
 			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
 		if (prev_toplevel != NULL) {
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
-			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			struct perennis_toplevel *prev = toplevel_from_xdg(prev_toplevel);
 			if (prev != NULL && prev->handle != NULL) {
 				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
 			}
@@ -378,7 +378,7 @@ static void focus_toplevel(struct pokidee_toplevel *toplevel) {
  * 남았다 (사용자 실측).
  *
  * focus_toplevel()로는 안 된다: 그 함수는 NULL을 받으면 아무 일도 하지 않는다. */
-static void unfocus_toplevel(struct pokidee_server *server) {
+static void unfocus_toplevel(struct perennis_server *server) {
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
 	if (prev_surface != NULL) {
@@ -387,7 +387,7 @@ static void unfocus_toplevel(struct pokidee_server *server) {
 		if (prev_toplevel != NULL) {
 			/* 창은 살아 있고 자리도 그대로다 — "비활성"으로만 알린다. */
 			wlr_xdg_toplevel_set_activated(prev_toplevel, false);
-			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			struct perennis_toplevel *prev = toplevel_from_xdg(prev_toplevel);
 			if (prev != NULL && prev->handle != NULL) {
 				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
 			}
@@ -403,7 +403,7 @@ static void unfocus_toplevel(struct pokidee_server *server) {
 	appmenu_notify_active(server);
 }
 
-static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
+static void focus_layer_surface(struct perennis_layer_surface *layer_surface) {
 	/* Keyboard focus for a layer surface (top bar search, launcher, ...). */
 	struct wlr_seat *seat = layer_surface->server->seat;
 	struct wlr_surface *surface = layer_surface->layer_surface->surface;
@@ -420,7 +420,7 @@ static void focus_layer_surface(struct pokidee_layer_surface *layer_surface) {
 			 * unfocus_toplevel과 같은 일을 손으로 세 번 적은 자리다).
 			 * 셸이 activated를 읽기 시작하면 드러난다 — 상단바로 포커스가
 			 * 가도 독 아이콘의 하이라이트가 남는다. */
-			struct pokidee_toplevel *prev = toplevel_from_xdg(prev_toplevel);
+			struct perennis_toplevel *prev = toplevel_from_xdg(prev_toplevel);
 			if (prev != NULL && prev->handle != NULL) {
 				wlr_foreign_toplevel_handle_v1_set_activated(prev->handle, false);
 			}
@@ -440,7 +440,7 @@ static void keyboard_handle_modifiers(
 		struct wl_listener *listener, void *data) {
 	/* This event is raised when a modifier key, such as shift or alt, is
 	 * pressed. We simply communicate this to the client. */
-	struct pokidee_keyboard *keyboard =
+	struct perennis_keyboard *keyboard =
 		wl_container_of(listener, keyboard, modifiers);
 	/*
 	 * A seat can only have one keyboard, but this is a limitation of the
@@ -455,9 +455,9 @@ static void keyboard_handle_modifiers(
 }
 
 /* The toplevel the keyboard is currently focused on, if any. */
-static struct pokidee_toplevel *focused_toplevel(struct pokidee_server *server) {
+static struct perennis_toplevel *focused_toplevel(struct perennis_server *server) {
 	struct wlr_surface *surface = server->seat->keyboard_state.focused_surface;
-	struct pokidee_toplevel *toplevel;
+	struct perennis_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->xdg_toplevel->base->surface == surface) {
 			return toplevel;
@@ -466,7 +466,7 @@ static struct pokidee_toplevel *focused_toplevel(struct pokidee_server *server) 
 	return NULL;
 }
 
-static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
+static bool handle_keybinding(struct perennis_server *server, xkb_keysym_t sym) {
 	/*
 	 * Here we handle compositor keybindings. This is when the compositor is
 	 * processing keys, rather than passing them on to the client for its own
@@ -486,7 +486,7 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 		if (wl_list_empty(&server->toplevels)) {
 			break;
 		}
-		struct pokidee_toplevel *next_toplevel =
+		struct perennis_toplevel *next_toplevel =
 			wl_container_of(server->toplevels.prev, next_toplevel, link);
 		if (next_toplevel == focused_toplevel(server) && !next_toplevel->minimized) {
 			break;
@@ -495,14 +495,14 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 		break;
 	case XKB_KEY_F9:
 		/* Minimize the focused window (Alt+F2 brings it back) */
-		struct pokidee_toplevel *target = focused_toplevel(server);
+		struct perennis_toplevel *target = focused_toplevel(server);
 		if (target != NULL) {
 			toplevel_set_minimized(target, true);
 		}
 		break;
 	case XKB_KEY_F10:
 		/* Toggle maximize on the focused window */
-		struct pokidee_toplevel *focused = focused_toplevel(server);
+		struct perennis_toplevel *focused = focused_toplevel(server);
 		if (focused != NULL) {
 			toplevel_set_maximized(focused, !focused->maximized);
 		}
@@ -516,9 +516,9 @@ static bool handle_keybinding(struct pokidee_server *server, xkb_keysym_t sym) {
 static void keyboard_handle_key(
 		struct wl_listener *listener, void *data) {
 	/* This event is raised when a key is pressed or released. */
-	struct pokidee_keyboard *keyboard =
+	struct perennis_keyboard *keyboard =
 		wl_container_of(listener, keyboard, key);
-	struct pokidee_server *server = keyboard->server;
+	struct perennis_server *server = keyboard->server;
 	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *seat = server->seat;
 
@@ -553,7 +553,7 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data) {
 	 * the destruction of the wlr_keyboard. It will no longer receive events
 	 * and should be destroyed.
 	 */
-	struct pokidee_keyboard *keyboard =
+	struct perennis_keyboard *keyboard =
 		wl_container_of(listener, keyboard, destroy);
 	wl_list_remove(&keyboard->modifiers.link);
 	wl_list_remove(&keyboard->key.link);
@@ -562,11 +562,11 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data) {
 	free(keyboard);
 }
 
-static void server_new_keyboard(struct pokidee_server *server,
+static void server_new_keyboard(struct perennis_server *server,
 		struct wlr_input_device *device) {
 	struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
 
-	struct pokidee_keyboard *keyboard = calloc(1, sizeof(*keyboard));
+	struct perennis_keyboard *keyboard = calloc(1, sizeof(*keyboard));
 	keyboard->server = server;
 	keyboard->wlr_keyboard = wlr_keyboard;
 
@@ -595,7 +595,7 @@ static void server_new_keyboard(struct pokidee_server *server,
 	wl_list_insert(&server->keyboards, &keyboard->link);
 }
 
-static void server_new_pointer(struct pokidee_server *server,
+static void server_new_pointer(struct perennis_server *server,
 		struct wlr_input_device *device) {
 	/* We don't do anything special with pointers. All of our pointer handling
 	 * is proxied through wlr_cursor. On another compositor, you might take this
@@ -607,7 +607,7 @@ static void server_new_pointer(struct pokidee_server *server,
 static void server_new_input(struct wl_listener *listener, void *data) {
 	/* This event is raised by the backend when a new input device becomes
 	 * available. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, new_input);
 	struct wlr_input_device *device = data;
 	switch (device->type) {
@@ -621,7 +621,7 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		break;
 	}
 	/* We need to let the wlr_seat know what our capabilities are, which is
-	 * communiciated to the client. In Pokidee we always have a cursor, even if
+	 * communiciated to the client. In Perennis we always have a cursor, even if
 	 * there are no pointer devices, so we always include that capability. */
 	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
 	if (!wl_list_empty(&server->keyboards)) {
@@ -631,7 +631,7 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 }
 
 static void seat_request_cursor(struct wl_listener *listener, void *data) {
-	struct pokidee_server *server = wl_container_of(
+	struct perennis_server *server = wl_container_of(
 			listener, server, request_cursor);
 	/* This event is raised by the seat when a client provides a cursor image */
 	struct wlr_seat_pointer_request_set_cursor_event *event = data;
@@ -650,7 +650,7 @@ static void seat_request_cursor(struct wl_listener *listener, void *data) {
 }
 
 static void seat_pointer_focus_change(struct wl_listener *listener, void *data) {
-	struct pokidee_server *server = wl_container_of(
+	struct perennis_server *server = wl_container_of(
 			listener, server, pointer_focus_change);
 	/* This event is raised when the pointer focus is changed, including when the
 	 * client is closed. We set the cursor image to its default if target surface
@@ -664,20 +664,20 @@ static void seat_pointer_focus_change(struct wl_listener *listener, void *data) 
 static void seat_request_set_selection(struct wl_listener *listener, void *data) {
 	/* This event is raised by the seat when a client wants to set the selection,
 	 * usually when the user copies something. wlroots allows compositors to
-	 * ignore such requests if they so choose, but in pokidee we always honor
+	 * ignore such requests if they so choose, but in perennis we always honor
 	 */
-	struct pokidee_server *server = wl_container_of(
+	struct perennis_server *server = wl_container_of(
 			listener, server, request_set_selection);
 	struct wlr_seat_request_set_selection_event *event = data;
 	wlr_seat_set_selection(server->seat, event->source, event->serial);
 }
 
-static struct pokidee_toplevel *desktop_toplevel_at(
-		struct pokidee_server *server, double lx, double ly,
+static struct perennis_toplevel *desktop_toplevel_at(
+		struct perennis_server *server, double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy) {
 	/* This returns the topmost node in the scene at the given layout coords.
 	 * We only care about surface nodes as we are specifically looking for a
-	 * surface in the surface tree of a pokidee_toplevel. */
+	 * surface in the surface tree of a perennis_toplevel. */
 	struct wlr_scene_node *node = wlr_scene_node_at(
 		&server->scene->tree.node, lx, ly, sx, sy);
 	if (node == NULL || node->type != WLR_SCENE_NODE_BUFFER) {
@@ -691,7 +691,7 @@ static struct pokidee_toplevel *desktop_toplevel_at(
 	}
 
 	*surface = scene_surface->surface;
-	/* Find the node corresponding to the pokidee_toplevel at the root of this
+	/* Find the node corresponding to the perennis_toplevel at the root of this
 	 * surface tree, it is the only one for which we set the data field. Layer
 	 * surfaces have no such ancestor, so the walk can reach the root: return
 	 * NULL in that case (the surface is still reported for pointer focus). */
@@ -704,7 +704,7 @@ static struct pokidee_toplevel *desktop_toplevel_at(
 
 /* Which traffic light the x coordinate falls on: 0 close, 1 minimize,
  * 2 maximize, -1 the bar itself (which means "drag me"). */
-static int titlebar_button_at(struct pokidee_toplevel *toplevel, double lx) {
+static int titlebar_button_at(struct perennis_toplevel *toplevel, double lx) {
 	int x = (int)lx - (int)toplevel->scene_tree->node.x;
 	for (int i = 0; i < 3; i++) {
 		if (x >= titlebar_button_x(i) && x < titlebar_button_x(i) + TITLEBAR_BTN) {
@@ -719,7 +719,7 @@ static int titlebar_button_at(struct pokidee_toplevel *toplevel, double lx) {
 
 /* The whole window — titlebar included — in layout coords. This is what the
  * user sees and drags, not what the client thinks it owns. */
-static struct wlr_box toplevel_window_box(struct pokidee_toplevel *toplevel) {
+static struct wlr_box toplevel_window_box(struct perennis_toplevel *toplevel) {
 	const struct wlr_scene_node *node = &toplevel->scene_tree->node;
 	const struct wlr_box *geo = &toplevel->xdg_toplevel->base->geometry;
 	return (struct wlr_box){
@@ -731,9 +731,9 @@ static struct wlr_box toplevel_window_box(struct pokidee_toplevel *toplevel) {
 }
 
 /* The topmost window whose box contains the point, or NULL. */
-static struct pokidee_toplevel *toplevel_at_window(struct pokidee_server *server,
+static struct perennis_toplevel *toplevel_at_window(struct perennis_server *server,
 		double lx, double ly) {
-	struct pokidee_toplevel *toplevel;
+	struct perennis_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->minimized) {
 			continue;
@@ -747,7 +747,7 @@ static struct pokidee_toplevel *toplevel_at_window(struct pokidee_server *server
 }
 
 /* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
-static uint32_t toplevel_resize_edges(struct pokidee_toplevel *toplevel,
+static uint32_t toplevel_resize_edges(struct perennis_toplevel *toplevel,
 		double lx, double ly) {
 	struct wlr_box box = toplevel_window_box(toplevel);
 	uint32_t edges = WLR_EDGE_NONE;
@@ -789,21 +789,21 @@ static const char *resize_cursor_name(uint32_t edges) {
 	}
 }
 
-static void reset_cursor_mode(struct pokidee_server *server) {
+static void reset_cursor_mode(struct perennis_server *server) {
 	/* Reset the cursor mode to passthrough. */
-	server->cursor_mode = POKIDEE_CURSOR_PASSTHROUGH;
+	server->cursor_mode = PERENNIS_CURSOR_PASSTHROUGH;
 	server->grabbed_toplevel = NULL;
 }
 
-static void process_cursor_move(struct pokidee_server *server) {
+static void process_cursor_move(struct perennis_server *server) {
 	/* Move the grabbed toplevel to the new position. */
-	struct pokidee_toplevel *toplevel = server->grabbed_toplevel;
+	struct perennis_toplevel *toplevel = server->grabbed_toplevel;
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 		server->cursor->x - server->grab_x,
 		server->cursor->y - server->grab_y);
 }
 
-static void process_cursor_resize(struct pokidee_server *server) {
+static void process_cursor_resize(struct perennis_server *server) {
 	/*
 	 * Resizing the grabbed toplevel can be a little bit complicated, because we
 	 * could be resizing from any corner or edge. This not only resizes the
@@ -814,7 +814,7 @@ static void process_cursor_resize(struct pokidee_server *server) {
 	 * compositor, you'd wait for the client to prepare a buffer at the new
 	 * size, then commit any movement that was prepared.
 	 */
-	struct pokidee_toplevel *toplevel = server->grabbed_toplevel;
+	struct perennis_toplevel *toplevel = server->grabbed_toplevel;
 	double border_x = server->cursor->x - server->grab_x;
 	double border_y = server->cursor->y - server->grab_y;
 	int new_left = server->grab_geobox.x;
@@ -855,12 +855,12 @@ static void process_cursor_resize(struct pokidee_server *server) {
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, new_width, new_height);
 }
 
-static void process_cursor_motion(struct pokidee_server *server, uint32_t time) {
+static void process_cursor_motion(struct perennis_server *server, uint32_t time) {
 	/* If the mode is non-passthrough, delegate to those functions. */
-	if (server->cursor_mode == POKIDEE_CURSOR_MOVE) {
+	if (server->cursor_mode == PERENNIS_CURSOR_MOVE) {
 		process_cursor_move(server);
 		return;
-	} else if (server->cursor_mode == POKIDEE_CURSOR_RESIZE) {
+	} else if (server->cursor_mode == PERENNIS_CURSOR_RESIZE) {
 		process_cursor_resize(server);
 		return;
 	}
@@ -869,7 +869,7 @@ static void process_cursor_motion(struct pokidee_server *server, uint32_t time) 
 	double sx, sy;
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *surface = NULL;
-	struct pokidee_toplevel *toplevel = desktop_toplevel_at(server,
+	struct perennis_toplevel *toplevel = desktop_toplevel_at(server,
 			server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 	if (!toplevel) {
 		/* If there's no toplevel under the cursor, set the cursor image to a
@@ -900,7 +900,7 @@ static void process_cursor_motion(struct pokidee_server *server, uint32_t time) 
 	/* The edge grips and the titlebar are ours, so advertise them with a
 	 * cursor. Done after the client has had its say, so ours wins — and only
 	 * over regions the client does not own, so its own cursor survives. */
-	struct pokidee_toplevel *window = toplevel_at_window(server,
+	struct perennis_toplevel *window = toplevel_at_window(server,
 			server->cursor->x, server->cursor->y);
 	if (window != NULL && window->titlebar_height != 0) {
 		uint32_t edges = toplevel_resize_edges(window,
@@ -917,7 +917,7 @@ static void process_cursor_motion(struct pokidee_server *server, uint32_t time) 
 static void server_cursor_motion(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits a _relative_
 	 * pointer motion event (i.e. a delta) */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
 	/* The cursor doesn't move unless we tell it to. The cursor automatically
@@ -938,7 +938,7 @@ static void server_cursor_motion_absolute(
 	 * move the mouse over the window. You could enter the window from any edge,
 	 * so we have to warp the mouse there. There is also some hardware which
 	 * emits these events. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base, event->x,
@@ -948,12 +948,12 @@ static void server_cursor_motion_absolute(
 
 /* Handle a press that landed on a decorated window's titlebar or edge. Returns
  * true if the event was ours to take — the client must not see it at all. */
-static bool window_handle_press(struct pokidee_server *server, uint32_t button) {
+static bool window_handle_press(struct perennis_server *server, uint32_t button) {
 	if (button != BTN_LEFT) {
 		return false;
 	}
 	double lx = server->cursor->x, ly = server->cursor->y;
-	struct pokidee_toplevel *toplevel = toplevel_at_window(server, lx, ly);
+	struct perennis_toplevel *toplevel = toplevel_at_window(server, lx, ly);
 	if (toplevel == NULL || toplevel->titlebar_height == 0) {
 		/* Undecorated windows keep their client-side borders, and with them
 		 * the client's own resize handles. */
@@ -964,7 +964,7 @@ static bool window_handle_press(struct pokidee_server *server, uint32_t button) 
 	 * starting a move — the titlebar sits right on top of it. */
 	uint32_t edges = toplevel_resize_edges(toplevel, lx, ly);
 	if (edges != WLR_EDGE_NONE) {
-		begin_interactive(toplevel, POKIDEE_CURSOR_RESIZE, edges);
+		begin_interactive(toplevel, PERENNIS_CURSOR_RESIZE, edges);
 		focus_toplevel(toplevel);
 		return true;
 	}
@@ -987,7 +987,7 @@ static bool window_handle_press(struct pokidee_server *server, uint32_t button) 
 		break;
 	default:
 		/* The bar itself: drag the window around. */
-		begin_interactive(toplevel, POKIDEE_CURSOR_MOVE, 0);
+		begin_interactive(toplevel, PERENNIS_CURSOR_MOVE, 0);
 		break;
 	}
 	focus_toplevel(toplevel);
@@ -997,7 +997,7 @@ static bool window_handle_press(struct pokidee_server *server, uint32_t button) 
 static void server_cursor_button(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits a button
 	 * event. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, cursor_button);
 	struct wlr_pointer_button_event *event = data;
 
@@ -1025,7 +1025,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 		/* Focus that client if the button was _pressed_ */
 		double sx, sy;
 		struct wlr_surface *surface = NULL;
-		struct pokidee_toplevel *toplevel = desktop_toplevel_at(server,
+		struct perennis_toplevel *toplevel = desktop_toplevel_at(server,
 				server->cursor->x, server->cursor->y, &surface, &sx, &sy);
 		if (toplevel != NULL) {
 			focus_toplevel(toplevel);
@@ -1055,7 +1055,7 @@ static void server_cursor_button(struct wl_listener *listener, void *data) {
 static void server_cursor_axis(struct wl_listener *listener, void *data) {
 	/* This event is forwarded by the cursor when a pointer emits an axis event,
 	 * for example when you move the scroll wheel. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
 	/* Notify the client with pointer focus of the axis event. */
@@ -1069,7 +1069,7 @@ static void server_cursor_frame(struct wl_listener *listener, void *data) {
 	 * event. Frame events are sent after regular pointer events to group
 	 * multiple events together. For instance, two axis events may happen at the
 	 * same time, in which case a frame event won't be sent in between. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, cursor_frame);
 	/* Notify the client with pointer focus of the frame event. */
 	wlr_seat_pointer_notify_frame(server->seat);
@@ -1078,7 +1078,7 @@ static void server_cursor_frame(struct wl_listener *listener, void *data) {
 static void output_frame(struct wl_listener *listener, void *data) {
 	/* This function is called every time an output is ready to display a frame,
 	 * generally at the output's refresh rate (e.g. 60Hz). */
-	struct pokidee_output *output = wl_container_of(listener, output, frame);
+	struct perennis_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene *scene = output->server->scene;
 
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
@@ -1096,13 +1096,13 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 	/* This function is called when the backend requests a new state for
 	 * the output. For example, Wayland and X11 backends request a new mode
 	 * when the output window is resized. */
-	struct pokidee_output *output = wl_container_of(listener, output, request_state);
+	struct perennis_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
 	wlr_output_commit_state(output->wlr_output, event->state);
 }
 
 static void output_destroy(struct wl_listener *listener, void *data) {
-	struct pokidee_output *output = wl_container_of(listener, output, destroy);
+	struct perennis_output *output = wl_container_of(listener, output, destroy);
 
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
@@ -1111,10 +1111,10 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	free(output);
 }
 
-/* The mode named by POKIDEE_OUTPUT_MODE ("1920x1080"), or NULL to leave the
+/* The mode named by PERENNIS_OUTPUT_MODE ("1920x1080"), or NULL to leave the
  * choice to the monitor. */
 static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
-	const char *wanted = getenv("POKIDEE_OUTPUT_MODE");
+	const char *wanted = getenv("PERENNIS_OUTPUT_MODE");
 	int width, height;
 	if (wanted == NULL || sscanf(wanted, "%dx%d", &width, &height) != 2) {
 		return NULL;
@@ -1125,7 +1125,7 @@ static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
 			return mode;
 		}
 	}
-	wlr_log(WLR_ERROR, "POKIDEE_OUTPUT_MODE=%s: no such mode on %s",
+	wlr_log(WLR_ERROR, "PERENNIS_OUTPUT_MODE=%s: no such mode on %s",
 		wanted, output->name);
 	return NULL;
 }
@@ -1133,7 +1133,7 @@ static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
 static void server_new_output(struct wl_listener *listener, void *data) {
 	/* This event is raised by the backend when a new output (aka a display or
 	 * monitor) becomes available. */
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, new_output);
 	struct wlr_output *wlr_output = data;
 
@@ -1149,7 +1149,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	/* Some backends don't have modes. DRM+KMS does, and we need to set a mode
 	 * before we can use the output. The mode is a tuple of (width, height,
 	 * refresh rate), and each monitor supports only a specific set of modes. We
-	 * pick the monitor's preferred mode unless POKIDEE_OUTPUT_MODE names another
+	 * pick the monitor's preferred mode unless PERENNIS_OUTPUT_MODE names another
 	 * one — the VM's virtual GPU calls a smaller mode preferred than the screen
 	 * really is, and there is no config file to say otherwise yet. */
 	struct wlr_output_mode *mode = output_mode_from_env(wlr_output);
@@ -1165,7 +1165,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 	wlr_output_state_finish(&state);
 
 	/* Allocates and configures our state for this output */
-	struct pokidee_output *output = calloc(1, sizeof(*output));
+	struct perennis_output *output = calloc(1, sizeof(*output));
 	output->wlr_output = wlr_output;
 	output->server = server;
 
@@ -1200,7 +1200,7 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 	/* Called when the surface is mapped, or ready to display on-screen. */
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, map);
 
 	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
 	toplevel->mapped = true;
@@ -1223,7 +1223,7 @@ static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
 
 static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	/* Called when the surface is unmapped, and should no longer be shown. */
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
 
 	/* Reset the cursor mode if the grabbed toplevel was unmapped. */
 	if (toplevel == toplevel->server->grabbed_toplevel) {
@@ -1256,11 +1256,11 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	/* Called when a new surface state is committed. */
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
 
 	if (toplevel->xdg_toplevel->base->initial_commit) {
 		/* When an xdg_surface performs an initial commit, the compositor must
-		 * reply with a configure so the client can map the surface. pokidee
+		 * reply with a configure so the client can map the surface. perennis
 		 * configures the xdg_toplevel with 0,0 size to let the client pick the
 		 * dimensions itself. */
 		wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel, 0, 0);
@@ -1273,7 +1273,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	/* A decoration asked for before this window's first commit could not be
 	 * answered yet; now it can. */
-	struct pokidee_decoration *decoration =
+	struct perennis_decoration *decoration =
 		decoration_for(toplevel->server, toplevel->xdg_toplevel);
 	if (decoration != NULL) {
 		decoration_apply_mode(decoration);
@@ -1282,7 +1282,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	/* Called when the xdg_toplevel is destroyed. */
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, destroy);
 
 	/* An in-flight slide holds a pointer to this toplevel. */
 	anim_cancel(toplevel);
@@ -1316,12 +1316,12 @@ static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
 	free(toplevel);
 }
 
-static void begin_interactive(struct pokidee_toplevel *toplevel,
-		enum pokidee_cursor_mode mode, uint32_t edges) {
+static void begin_interactive(struct perennis_toplevel *toplevel,
+		enum perennis_cursor_mode mode, uint32_t edges) {
 	/* This function sets up an interactive move or resize operation, where the
 	 * compositor stops propagating pointer events to clients and instead
 	 * consumes them itself, to move or resize windows. */
-	struct pokidee_server *server = toplevel->server;
+	struct perennis_server *server = toplevel->server;
 
 	/* A slide in flight would fight the pointer for the window's position. */
 	anim_cancel(toplevel);
@@ -1329,7 +1329,7 @@ static void begin_interactive(struct pokidee_toplevel *toplevel,
 	server->grabbed_toplevel = toplevel;
 	server->cursor_mode = mode;
 
-	if (mode == POKIDEE_CURSOR_MOVE) {
+	if (mode == PERENNIS_CURSOR_MOVE) {
 		server->grab_x = server->cursor->x - toplevel->scene_tree->node.x;
 		server->grab_y = server->cursor->y - toplevel->scene_tree->node.y;
 	} else {
@@ -1361,8 +1361,8 @@ static void xdg_toplevel_request_move(
 	 * decorations. Note that a more sophisticated compositor should check the
 	 * provided serial against a list of button press serials sent to this
 	 * client, to prevent the client from requesting this whenever they want. */
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, request_move);
-	begin_interactive(toplevel, POKIDEE_CURSOR_MOVE, 0);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, request_move);
+	begin_interactive(toplevel, PERENNIS_CURSOR_MOVE, 0);
 }
 
 static void xdg_toplevel_request_resize(
@@ -1373,8 +1373,8 @@ static void xdg_toplevel_request_resize(
 	 * provided serial against a list of button press serials sent to this
 	 * client, to prevent the client from requesting this whenever they want. */
 	struct wlr_xdg_toplevel_resize_event *event = data;
-	struct pokidee_toplevel *toplevel = wl_container_of(listener, toplevel, request_resize);
-	begin_interactive(toplevel, POKIDEE_CURSOR_RESIZE, event->edges);
+	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, request_resize);
+	begin_interactive(toplevel, PERENNIS_CURSOR_RESIZE, event->edges);
 }
 
 static void xdg_toplevel_request_maximize(
@@ -1383,7 +1383,7 @@ static void xdg_toplevel_request_maximize(
 	 * typically because the user clicked on the maximize button on client-side
 	 * decorations. If the request was sent before an initial commit, we don't do
 	 * anything and let the client finish the initial surface setup. */
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_maximize);
 	struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
 	if (!xdg_toplevel->base->initialized) {
@@ -1402,7 +1402,7 @@ static void xdg_toplevel_request_minimize(
 		struct wl_listener *listener, void *data) {
 	/* Raised when a client asks to be minimized. Unlike maximize there is no
 	 * requested state to read back — xdg-shell makes minimization one-way. */
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_minimize);
 	if (!toplevel->xdg_toplevel->base->initialized) {
 		return;
@@ -1413,7 +1413,7 @@ static void xdg_toplevel_request_minimize(
 static void xdg_toplevel_request_fullscreen(
 		struct wl_listener *listener, void *data) {
 	/* Just as with request_maximize, we must send a configure here. */
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, request_fullscreen);
 	if (toplevel->xdg_toplevel->base->initialized) {
 		wlr_xdg_surface_schedule_configure(toplevel->xdg_toplevel->base);
@@ -1423,12 +1423,12 @@ static void xdg_toplevel_request_fullscreen(
 /* What is left of the output once the exclusive zones of mapped layer surfaces
  * (the top bar, ...) are reserved. New toplevels start here so the bar does not
  * cover them. */
-static struct wlr_box output_usable_area(struct pokidee_server *server,
+static struct wlr_box output_usable_area(struct perennis_server *server,
 		struct wlr_output *output) {
 	struct wlr_box box = {0};
 	wlr_output_effective_resolution(output, &box.width, &box.height);
 
-	struct pokidee_layer_surface *layer_surface;
+	struct perennis_layer_surface *layer_surface;
 	wl_list_for_each(layer_surface, &server->layer_surfaces, link) {
 		struct wlr_layer_surface_v1 *ls = layer_surface->layer_surface;
 		if (ls->output != output || !ls->surface->mapped ||
@@ -1463,8 +1463,8 @@ static struct wlr_box output_usable_area(struct pokidee_server *server,
 }
 
 /* The output a window currently sits on, falling back to the first one. */
-static struct wlr_output *toplevel_output(struct pokidee_server *server,
-		struct pokidee_toplevel *toplevel) {
+static struct wlr_output *toplevel_output(struct perennis_server *server,
+		struct perennis_toplevel *toplevel) {
 	int x, y;
 	wlr_scene_node_coords(&toplevel->scene_tree->node, &x, &y);
 	struct wlr_output *output =
@@ -1475,14 +1475,14 @@ static struct wlr_output *toplevel_output(struct pokidee_server *server,
 	if (wl_list_empty(&server->outputs)) {
 		return NULL;
 	}
-	struct pokidee_output *fallback =
+	struct perennis_output *fallback =
 		wl_container_of(server->outputs.next, fallback, link);
 	return fallback->wlr_output;
 }
 
 /* The output the pointer is on — where a new window should appear, so it opens
  * in front of the user rather than on whichever output was plugged in first. */
-static struct wlr_output *cursor_output(struct pokidee_server *server) {
+static struct wlr_output *cursor_output(struct perennis_server *server) {
 	struct wlr_output *output = wlr_output_layout_output_at(
 		server->output_layout, server->cursor->x, server->cursor->y);
 	if (output != NULL) {
@@ -1491,19 +1491,19 @@ static struct wlr_output *cursor_output(struct pokidee_server *server) {
 	if (wl_list_empty(&server->outputs)) {
 		return NULL;
 	}
-	struct pokidee_output *fallback =
+	struct perennis_output *fallback =
 		wl_container_of(server->outputs.next, fallback, link);
 	return fallback->wlr_output;
 }
 
 /* Maximize or restore a window inside its output's usable area. wlroots does no
  * window management of its own, so we keep the previous geometry here. */
-static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
+static void toplevel_set_maximized(struct perennis_toplevel *toplevel,
 		bool maximized) {
 	if (toplevel->maximized == maximized) {
 		return;
 	}
-	struct pokidee_server *server = toplevel->server;
+	struct perennis_server *server = toplevel->server;
 	struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
 	struct wlr_scene_node *node = &toplevel->scene_tree->node;
 
@@ -1545,9 +1545,9 @@ static void toplevel_set_maximized(struct pokidee_toplevel *toplevel,
 }
 
 /* See the ANIM_* definitions near the top of the file. */
-struct pokidee_anim {
+struct perennis_anim {
 	struct wl_list link;
-	struct pokidee_toplevel *toplevel;
+	struct perennis_toplevel *toplevel;
 	struct timespec start;
 	int from_x, from_y;
 	int to_x, to_y;
@@ -1563,7 +1563,7 @@ static double anim_now_ms(struct timespec *start) {
 		(now.tv_nsec - start->tv_nsec) / 1000000.0;
 }
 
-static void anim_remove(struct pokidee_anim *anim) {
+static void anim_remove(struct perennis_anim *anim) {
 	wl_list_remove(&anim->link);
 	if (anim->toplevel != NULL) {
 		anim->toplevel->anim = NULL;
@@ -1572,7 +1572,7 @@ static void anim_remove(struct pokidee_anim *anim) {
 }
 
 /* Cancel whatever slide this window has in flight. */
-static void anim_cancel(struct pokidee_toplevel *toplevel) {
+static void anim_cancel(struct perennis_toplevel *toplevel) {
 	if (toplevel->anim != NULL) {
 		anim_remove(toplevel->anim);
 	}
@@ -1580,11 +1580,11 @@ static void anim_cancel(struct pokidee_toplevel *toplevel) {
 
 /* Slide `toplevel` from where it is now to (to_x, to_y). Replaces any animation
  * already running for it. */
-static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
+static void anim_start(struct perennis_toplevel *toplevel, int to_x, int to_y,
 		bool hide_at_end) {
 	anim_cancel(toplevel);
 
-	struct pokidee_anim *anim = calloc(1, sizeof(*anim));
+	struct perennis_anim *anim = calloc(1, sizeof(*anim));
 	if (anim == NULL) {
 		/* No animation is better than a window stuck at the wrong position. */
 		wlr_scene_node_set_position(&toplevel->scene_tree->node, to_x, to_y);
@@ -1608,12 +1608,12 @@ static void anim_start(struct pokidee_toplevel *toplevel, int to_x, int to_y,
 /* Advance every animation. Stops the timer once nothing is left to move, so an
  * idle desktop has no timer running at all. */
 static int anim_tick(void *data) {
-	struct pokidee_server *server = data;
-	struct pokidee_anim *anim, *tmp;
+	struct perennis_server *server = data;
+	struct perennis_anim *anim, *tmp;
 	int remaining = 0;
 
 	wl_list_for_each_safe(anim, tmp, &server->anims, link) {
-		struct pokidee_toplevel *toplevel = anim->toplevel;
+		struct perennis_toplevel *toplevel = anim->toplevel;
 		double t = anim_now_ms(&anim->start) / ANIM_MS;
 		int x, y;
 
@@ -1653,7 +1653,7 @@ static int anim_tick(void *data) {
  * the scene node is the whole of it — the client keeps its mapped surface and
  * is never told. Minimized windows stay on `toplevels`, which is what makes
  * Alt+F2 a restore gesture. */
-static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
+static void toplevel_set_minimized(struct perennis_toplevel *toplevel,
 		bool minimized) {
 	if (toplevel->minimized == minimized) {
 		return;
@@ -1690,12 +1690,12 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
 
 	/* A hidden window cannot hold the keyboard; hand it to something still
 	 * visible, or drop it entirely if nothing is left. */
-	struct pokidee_server *server = toplevel->server;
+	struct perennis_server *server = toplevel->server;
 	struct wlr_seat *seat = server->seat;
 	if (minimized && seat->keyboard_state.focused_surface ==
 			toplevel->xdg_toplevel->base->surface) {
-		struct pokidee_toplevel *next = NULL;
-		struct pokidee_toplevel *tl;
+		struct perennis_toplevel *next = NULL;
+		struct perennis_toplevel *tl;
 		wl_list_for_each(tl, &server->toplevels, link) {
 			if (!tl->minimized && tl != toplevel) {
 				next = tl;
@@ -1719,14 +1719,14 @@ static void toplevel_set_minimized(struct pokidee_toplevel *toplevel,
  * window comes back on the way in (see focus_toplevel), which is the point. */
 static void foreign_toplevel_request_activate(struct wl_listener *listener,
 		void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, foreign_activate);
 	focus_toplevel(toplevel);
 }
 
 static void foreign_toplevel_request_close(struct wl_listener *listener,
 		void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, foreign_close);
 	wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 }
@@ -1737,7 +1737,7 @@ static void foreign_toplevel_request_close(struct wl_listener *listener,
  * state to the shell) do not, so there is no echo back to us. */
 static void foreign_toplevel_request_minimize(struct wl_listener *listener,
 		void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, foreign_minimize);
 	struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
 	toplevel_set_minimized(toplevel, event->minimized);
@@ -1745,14 +1745,14 @@ static void foreign_toplevel_request_minimize(struct wl_listener *listener,
 
 static void foreign_toplevel_request_maximize(struct wl_listener *listener,
 		void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, foreign_maximize);
 	struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
 	toplevel_set_maximized(toplevel, event->maximized);
 }
 
 static void foreign_toplevel_set_title(struct wl_listener *listener, void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_title);
 	if (toplevel->handle != NULL) {
 		wlr_foreign_toplevel_handle_v1_set_title(toplevel->handle,
@@ -1761,7 +1761,7 @@ static void foreign_toplevel_set_title(struct wl_listener *listener, void *data)
 }
 
 static void foreign_toplevel_set_app_id(struct wl_listener *listener, void *data) {
-	struct pokidee_toplevel *toplevel =
+	struct perennis_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_app_id);
 	if (toplevel->handle != NULL) {
 		wlr_foreign_toplevel_handle_v1_set_app_id(toplevel->handle,
@@ -1769,9 +1769,9 @@ static void foreign_toplevel_set_app_id(struct wl_listener *listener, void *data
 	}
 }
 
-/* Our pokidee_toplevel for an xdg_toplevel, or NULL before its scene node
+/* Our perennis_toplevel for an xdg_toplevel, or NULL before its scene node
  * exists. Reached through the surface tree, whose parent is the window. */
-static struct pokidee_toplevel *toplevel_from_xdg(
+static struct perennis_toplevel *toplevel_from_xdg(
 		struct wlr_xdg_toplevel *xdg_toplevel) {
 	struct wlr_scene_tree *surface_tree = xdg_toplevel->base->data;
 	if (surface_tree == NULL || surface_tree->node.parent == NULL) {
@@ -1782,7 +1782,7 @@ static struct pokidee_toplevel *toplevel_from_xdg(
 
 /* Build the titlebar nodes. They start disabled — a window only gets a bar once
  * its xdg-decoration object asks for one. */
-static void toplevel_titlebar_create(struct pokidee_toplevel *toplevel) {
+static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
 	toplevel->titlebar = wlr_scene_tree_create(toplevel->scene_tree);
 	toplevel->titlebar_bar = wlr_scene_rect_create(toplevel->titlebar,
 		0, TITLEBAR_H, titlebar_color);
@@ -1798,7 +1798,7 @@ static void toplevel_titlebar_create(struct pokidee_toplevel *toplevel) {
 /* Show or hide the titlebar. The client is never resized for this: the bar sits
  * above the surface inside the window, so a decorated window is simply
  * TITLEBAR_H taller than its contents. */
-static void toplevel_set_titlebar(struct pokidee_toplevel *toplevel, bool shown) {
+static void toplevel_set_titlebar(struct perennis_toplevel *toplevel, bool shown) {
 	if ((toplevel->titlebar_height != 0) == shown) {
 		return;
 	}
@@ -1811,7 +1811,7 @@ static void toplevel_set_titlebar(struct pokidee_toplevel *toplevel, bool shown)
 /* The decoration object a client created for this toplevel, if any. Found
  * through the manager's list rather than a back-pointer on the toplevel, so
  * neither side can dangle when the other is destroyed. */
-static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
+static struct perennis_decoration *decoration_for(struct perennis_server *server,
 		struct wlr_xdg_toplevel *xdg_toplevel) {
 	struct wlr_xdg_toplevel_decoration_v1 *deco;
 	wl_list_for_each(deco, &server->decoration_manager->decorations, link) {
@@ -1822,13 +1822,13 @@ static struct pokidee_decoration *decoration_for(struct pokidee_server *server,
 	return NULL;
 }
 
-static void decoration_apply_mode(struct pokidee_decoration *decoration) {
+static void decoration_apply_mode(struct perennis_decoration *decoration) {
 	struct wlr_xdg_toplevel_decoration_v1 *deco = decoration->decoration;
 	/* We always take the title bar, even when the client would rather draw its
 	 * own: one look for every window beats a mix. Asking for CLIENT_SIDE is a
 	 * preference, not a refusal — the protocol gives the compositor the last
 	 * word — and a client that gets SERVER_SIDE drops its own frame. */
-	struct pokidee_toplevel *toplevel = toplevel_from_xdg(deco->toplevel);
+	struct perennis_toplevel *toplevel = toplevel_from_xdg(deco->toplevel);
 	if (toplevel != NULL) {
 		toplevel_set_titlebar(toplevel, true);
 	}
@@ -1847,13 +1847,13 @@ static void decoration_apply_mode(struct pokidee_decoration *decoration) {
 }
 
 static void decoration_request_mode(struct wl_listener *listener, void *data) {
-	struct pokidee_decoration *decoration =
+	struct perennis_decoration *decoration =
 		wl_container_of(listener, decoration, request_mode);
 	decoration_apply_mode(decoration);
 }
 
 static void decoration_destroy(struct wl_listener *listener, void *data) {
-	struct pokidee_decoration *decoration =
+	struct perennis_decoration *decoration =
 		wl_container_of(listener, decoration, destroy);
 	wl_list_remove(&decoration->request_mode.link);
 	wl_list_remove(&decoration->destroy.link);
@@ -1865,7 +1865,7 @@ static void server_new_xdg_decoration(struct wl_listener *listener, void *data) 
 	 * sent yet — see decoration_apply_mode() — so this mostly sets up the
 	 * bookkeeping and lets the toplevel's commit finish the job. */
 	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
-	struct pokidee_decoration *decoration = calloc(1, sizeof(*decoration));
+	struct perennis_decoration *decoration = calloc(1, sizeof(*decoration));
 	decoration->decoration = deco;
 	deco->data = decoration;
 
@@ -1880,11 +1880,11 @@ static void server_new_xdg_decoration(struct wl_listener *listener, void *data) 
 
 static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new toplevel (application window). */
-	struct pokidee_server *server = wl_container_of(listener, server, new_xdg_toplevel);
+	struct perennis_server *server = wl_container_of(listener, server, new_xdg_toplevel);
 	struct wlr_xdg_toplevel *xdg_toplevel = data;
 
-	/* Allocate a pokidee_toplevel for this surface */
-	struct pokidee_toplevel *toplevel = calloc(1, sizeof(*toplevel));
+	/* Allocate a perennis_toplevel for this surface */
+	struct perennis_toplevel *toplevel = calloc(1, sizeof(*toplevel));
 	toplevel->server = server;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	/* The window is a wrapper tree holding a titlebar and the client surface,
@@ -1955,12 +1955,12 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 
 static void xdg_popup_commit(struct wl_listener *listener, void *data) {
 	/* Called when a new surface state is committed. */
-	struct pokidee_popup *popup = wl_container_of(listener, popup, commit);
+	struct perennis_popup *popup = wl_container_of(listener, popup, commit);
 
 	if (popup->xdg_popup->base->initial_commit) {
 		/* When an xdg_surface performs an initial commit, the compositor must
 		 * reply with a configure so the client can map the surface.
-		 * pokidee sends an empty configure. A more sophisticated compositor
+		 * perennis sends an empty configure. A more sophisticated compositor
 		 * might change an xdg_popup's geometry to ensure it's not positioned
 		 * off-screen, for example. */
 		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
@@ -1969,7 +1969,7 @@ static void xdg_popup_commit(struct wl_listener *listener, void *data) {
 
 static void xdg_popup_destroy(struct wl_listener *listener, void *data) {
 	/* Called when the xdg_popup is destroyed. */
-	struct pokidee_popup *popup = wl_container_of(listener, popup, destroy);
+	struct perennis_popup *popup = wl_container_of(listener, popup, destroy);
 
 	wl_list_remove(&popup->commit.link);
 	wl_list_remove(&popup->destroy.link);
@@ -1981,7 +1981,7 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 	/* This event is raised when a client creates a new popup. */
 	struct wlr_xdg_popup *xdg_popup = data;
 
-	struct pokidee_popup *popup = calloc(1, sizeof(*popup));
+	struct perennis_popup *popup = calloc(1, sizeof(*popup));
 	popup->xdg_popup = xdg_popup;
 
 	/* We must add xdg popups to the scene graph so they get rendered. The
@@ -2003,7 +2003,7 @@ static void server_new_xdg_popup(struct wl_listener *listener, void *data) {
 
 static void layer_surface_handle_commit(
 		struct wl_listener *listener, void *data) {
-	struct pokidee_layer_surface *layer_surface =
+	struct perennis_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, surface_commit);
 	struct wlr_layer_surface_v1 *wlr_layer_surface = layer_surface->layer_surface;
 
@@ -2027,7 +2027,7 @@ static void layer_surface_handle_commit(
 
 static void layer_surface_handle_destroy(
 		struct wl_listener *listener, void *data) {
-	struct pokidee_layer_surface *layer_surface =
+	struct perennis_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, destroy);
 	wl_list_remove(&layer_surface->surface_commit.link);
 	wl_list_remove(&layer_surface->map.link);
@@ -2039,7 +2039,7 @@ static void layer_surface_handle_destroy(
 
 static void layer_surface_handle_map(
 		struct wl_listener *listener, void *data) {
-	struct pokidee_layer_surface *layer_surface =
+	struct perennis_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, map);
 	/* An exclusive layer surface (e.g. a launcher) grabs the keyboard. */
 	if (layer_surface->layer_surface->current.keyboard_interactive ==
@@ -2050,7 +2050,7 @@ static void layer_surface_handle_map(
 
 static void layer_surface_handle_unmap(
 		struct wl_listener *listener, void *data) {
-	struct pokidee_layer_surface *layer_surface =
+	struct perennis_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, unmap);
 	struct wlr_seat *seat = layer_surface->server->seat;
 	if (seat->keyboard_state.focused_surface ==
@@ -2060,7 +2060,7 @@ static void layer_surface_handle_unmap(
 }
 
 static void server_new_layer_surface(struct wl_listener *listener, void *data) {
-	struct pokidee_server *server =
+	struct perennis_server *server =
 		wl_container_of(listener, server, new_layer_surface);
 	struct wlr_layer_surface_v1 *wlr_layer_surface = data;
 
@@ -2069,7 +2069,7 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 		wlr_layer_surface->output = cursor_output(server);
 	}
 
-	struct pokidee_layer_surface *layer_surface =
+	struct perennis_layer_surface *layer_surface =
 		calloc(1, sizeof(*layer_surface));
 	layer_surface->server = server;
 	layer_surface->layer_surface = wlr_layer_surface;
@@ -2096,18 +2096,18 @@ static void server_new_layer_surface(struct wl_listener *listener, void *data) {
 
 /* 앱이 자기 창의 메뉴가 어느 D-Bus 객체에 있는지 알려주는 통로 (KDE appmenu).
  *
- * Wayland에는 이걸 알려주는 표준 프로토콜이 없다. KWin만 구현해 둔 것을 Pokidee가
+ * Wayland에는 이걸 알려주는 표준 프로토콜이 없다. KWin만 구현해 둔 것을 Perennis가
  * 따라 구현한다 — 컴포지터라서 surface를 창과 짝지을 수 있기 때문에 가능하다.
  *
  * 방향에 주의: 앱이 자기 주소를 **알려주는** 것이지 우리가 물어보는 게 아니다.
  * 프로토콜에 이벤트가 하나도 없어서 받은 주소를 셸에 밀어줄 길이 없다 —
- * 그건 pokidee-appmenu 프로토콜이 맡는다. */
+ * 그건 perennis-appmenu 프로토콜이 맡는다. */
 
-static struct pokidee_toplevel *toplevel_for_surface(struct pokidee_server *server,
+static struct perennis_toplevel *toplevel_for_surface(struct perennis_server *server,
 		struct wlr_surface *surface) {
 	/* The surface handed to create() is the xdg base surface, which is exactly
 	 * what focused_toplevel() compares against. */
-	struct pokidee_toplevel *toplevel;
+	struct perennis_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->xdg_toplevel->base->surface == surface) {
 			return toplevel;
@@ -2123,12 +2123,12 @@ static struct pokidee_toplevel *toplevel_for_surface(struct pokidee_server *serv
  * a window count of zero), so this finds nothing then. It is worth calling
  * anyway for the other order: a window that is already focused when a client
  * finally names its menu. */
-static void appmenu_bind_toplevel(struct pokidee_server *server,
-		struct pokidee_appmenu *appmenu) {
+static void appmenu_bind_toplevel(struct perennis_server *server,
+		struct perennis_appmenu *appmenu) {
 	if (appmenu->surface == NULL) {
 		return;
 	}
-	struct pokidee_toplevel *toplevel = toplevel_for_surface(server, appmenu->surface);
+	struct perennis_toplevel *toplevel = toplevel_for_surface(server, appmenu->surface);
 	if (toplevel == NULL) {
 		return;
 	}
@@ -2145,11 +2145,11 @@ static void appmenu_bind_toplevel(struct pokidee_server *server,
  * before the window is picked up on the first focus, and a window that appears
  * before the address is picked up by appmenu_bind_toplevel when set_address
  * finally arrives. */
-static void appmenu_bind_window(struct pokidee_toplevel *toplevel) {
+static void appmenu_bind_window(struct perennis_toplevel *toplevel) {
 	if (toplevel->appmenu != NULL) {
 		return;
 	}
-	struct pokidee_appmenu *appmenu;
+	struct perennis_appmenu *appmenu;
 	wl_list_for_each(appmenu, &toplevel->server->appmenus, link) {
 		if (appmenu->surface == toplevel->xdg_toplevel->base->surface) {
 			appmenu->toplevel = toplevel;
@@ -2159,7 +2159,7 @@ static void appmenu_bind_window(struct pokidee_toplevel *toplevel) {
 	}
 }
 
-static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
+static void appmenu_destroy(struct perennis_appmenu *appmenu) {
 	if (appmenu->toplevel != NULL && appmenu->toplevel->appmenu == appmenu) {
 		appmenu->toplevel->appmenu = NULL;
 	}
@@ -2174,7 +2174,7 @@ static void appmenu_destroy(struct pokidee_appmenu *appmenu) {
 
 static void appmenu_surface_destroy(struct wl_listener *listener, void *data) {
 	(void)data;
-	struct pokidee_appmenu *appmenu =
+	struct perennis_appmenu *appmenu =
 		wl_container_of(listener, appmenu, surface_destroy);
 	/* The window is going away. Drop the object's link to it so a later
 	 * set_address cannot reach freed memory; the resource itself is the client's
@@ -2188,7 +2188,7 @@ static void appmenu_surface_destroy(struct wl_listener *listener, void *data) {
 }
 
 static void appmenu_handle_destroy(struct wl_resource *resource) {
-	struct pokidee_appmenu *appmenu = wl_resource_get_user_data(resource);
+	struct perennis_appmenu *appmenu = wl_resource_get_user_data(resource);
 	if (appmenu != NULL) {
 		appmenu_destroy(appmenu);
 	}
@@ -2198,7 +2198,7 @@ static void appmenu_handle_set_address(struct wl_client *client,
 		struct wl_resource *resource, const char *service_name,
 		const char *object_path) {
 	(void)client;
-	struct pokidee_appmenu *appmenu = wl_resource_get_user_data(resource);
+	struct perennis_appmenu *appmenu = wl_resource_get_user_data(resource);
 	if (appmenu == NULL) {
 		/* The window died before the address arrived. */
 		return;
@@ -2225,7 +2225,7 @@ static const struct org_kde_kwin_appmenu_interface appmenu_impl = {
 
 static void appmenu_manager_handle_create(struct wl_client *client,
 		struct wl_resource *resource, uint32_t id, struct wl_resource *surface_resource) {
-	struct pokidee_server *server = wl_resource_get_user_data(resource);
+	struct perennis_server *server = wl_resource_get_user_data(resource);
 	struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
 
 	/* Logged unconditionally: whether clients even send create() is the first
@@ -2243,7 +2243,7 @@ static void appmenu_manager_handle_create(struct wl_client *client,
 		surface != NULL && surface->role != NULL ? surface->role->name : "(none)",
 		wl_list_length(&server->toplevels));
 
-	struct pokidee_appmenu *appmenu = calloc(1, sizeof(*appmenu));
+	struct perennis_appmenu *appmenu = calloc(1, sizeof(*appmenu));
 	appmenu->server = server;
 	appmenu->surface = surface;
 	/* The client owns this resource until it releases it, so the object has to
@@ -2275,21 +2275,21 @@ static const struct org_kde_kwin_appmenu_manager_interface appmenu_manager_impl 
 	.release = appmenu_manager_handle_release,
 };
 
-/* Telling the shell where the focused window's menu is (protocol/pokidee-appmenu-v1.xml).
+/* Telling the shell where the focused window's menu is (protocol/perennis-appmenu-v1.xml).
  *
  * This exists only because the KDE protocol has no events: set_address arrives,
- * we store it, and there is no way to pass it on. So Pokidee advertises a second
+ * we store it, and there is no way to pass it on. So Perennis advertises a second
  * interface of its own, and the shell binds that one instead. */
 
-struct pokidee_appmenu_shell {
+struct perennis_appmenu_shell {
 	struct wl_resource *resource;
 	struct wl_list link;
 };
 
-static void appmenu_shell_send(struct pokidee_appmenu_shell *shell,
-		struct pokidee_server *server) {
-	struct pokidee_toplevel *toplevel = focused_toplevel(server);
-	struct pokidee_appmenu *appmenu = toplevel != NULL ? toplevel->appmenu : NULL;
+static void appmenu_shell_send(struct perennis_appmenu_shell *shell,
+		struct perennis_server *server) {
+	struct perennis_toplevel *toplevel = focused_toplevel(server);
+	struct perennis_appmenu *appmenu = toplevel != NULL ? toplevel->appmenu : NULL;
 	/* Empty means "no menu". Nothing focused and "focused but no address yet"
 	 * are the same to the shell, so they are the same on the wire. */
 	const char *service = "";
@@ -2299,18 +2299,18 @@ static void appmenu_shell_send(struct pokidee_appmenu_shell *shell,
 		path = appmenu->path;
 	}
 	wlr_log(WLR_DEBUG, "appmenu: -> shell service='%s' path='%s'", service, path);
-	pokidee_appmenu_v1_send_menu_changed(shell->resource, service, path);
+	perennis_appmenu_v1_send_menu_changed(shell->resource, service, path);
 }
 
-static void appmenu_notify_active(struct pokidee_server *server) {
-	struct pokidee_appmenu_shell *shell;
+static void appmenu_notify_active(struct perennis_server *server) {
+	struct perennis_appmenu_shell *shell;
 	wl_list_for_each(shell, &server->appmenu_shells, link) {
 		appmenu_shell_send(shell, server);
 	}
 }
 
 static void appmenu_shell_handle_destroy(struct wl_resource *resource) {
-	struct pokidee_appmenu_shell *shell = wl_resource_get_user_data(resource);
+	struct perennis_appmenu_shell *shell = wl_resource_get_user_data(resource);
 	if (shell == NULL) {
 		return;
 	}
@@ -2320,15 +2320,15 @@ static void appmenu_shell_handle_destroy(struct wl_resource *resource) {
 
 static void appmenu_shell_bind(struct wl_client *client, void *data,
 		uint32_t version, uint32_t id) {
-	struct pokidee_server *server = data;
+	struct perennis_server *server = data;
 	struct wl_resource *resource = wl_resource_create(client,
-		&pokidee_appmenu_v1_interface, version, id);
+		&perennis_appmenu_v1_interface, version, id);
 	if (resource == NULL) {
 		wl_client_post_no_memory(client);
 		return;
 	}
 	wlr_log(WLR_DEBUG, "appmenu: shell bound (v%u)", version);
-	struct pokidee_appmenu_shell *shell = calloc(1, sizeof(*shell));
+	struct perennis_appmenu_shell *shell = calloc(1, sizeof(*shell));
 	shell->resource = resource;
 	wl_list_insert(&server->appmenu_shells, &shell->link);
 	wl_resource_set_implementation(resource, NULL, shell, appmenu_shell_handle_destroy);
@@ -2346,7 +2346,7 @@ static void appmenu_bind(struct wl_client *client, void *data, uint32_t version,
 	wl_resource_set_implementation(resource, &appmenu_manager_impl, data, NULL);
 }
 
-/* 셸이 "세션을 끝내라"고 요청하는 통로 (protocol/pokidee-session-v1.xml).
+/* 셸이 "세션을 끝내라"고 요청하는 통로 (protocol/perennis-session-v1.xml).
  *
  * 방향이 appmenu와 반대다 — 저쪽은 컴포지터가 셸에 밀어주는 이벤트뿐이고,
  * 이쪽은 셸이 보내는 요청뿐이다. 그래서 appmenu_shells 같은 리스트를 두지
@@ -2359,7 +2359,7 @@ static void appmenu_bind(struct wl_client *client, void *data, uint32_t version,
 static void session_handle_logout(struct wl_client *client,
 		struct wl_resource *resource) {
 	(void)client;
-	struct pokidee_server *server = wl_resource_get_user_data(resource);
+	struct perennis_server *server = wl_resource_get_user_data(resource);
 	if (server->logout_pending) {
 		return;
 	}
@@ -2368,7 +2368,7 @@ static void session_handle_logout(struct wl_client *client,
 
 	/* Ask every window to close, rather than pulling the display out from under
 	 * them: this is the chance to save that pkill never gave. */
-	struct pokidee_toplevel *toplevel;
+	struct perennis_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		wlr_xdg_toplevel_send_close(toplevel->xdg_toplevel);
 	}
@@ -2382,14 +2382,14 @@ static void session_handle_logout(struct wl_client *client,
 	wl_event_source_timer_update(server->logout_timer, LOGOUT_TIMEOUT_MS);
 }
 
-static const struct pokidee_session_v1_interface session_impl = {
+static const struct perennis_session_v1_interface session_impl = {
 	.logout = session_handle_logout,
 };
 
 static void session_bind(struct wl_client *client, void *data, uint32_t version,
 		uint32_t id) {
 	struct wl_resource *resource = wl_resource_create(client,
-		&pokidee_session_v1_interface, version, id);
+		&perennis_session_v1_interface, version, id);
 	if (resource == NULL) {
 		wl_client_post_no_memory(client);
 		return;
@@ -2400,7 +2400,7 @@ static void session_bind(struct wl_client *client, void *data, uint32_t version,
 
 /* A window left; if it was the last one, the logout it was waiting on is done.
  * Called from xdg_toplevel_unmap, the only place a window leaves the list. */
-static void session_logout_check(struct pokidee_server *server) {
+static void session_logout_check(struct perennis_server *server) {
 	if (!server->logout_pending || !wl_list_empty(&server->toplevels)) {
 		return;
 	}
@@ -2410,7 +2410,7 @@ static void session_logout_check(struct pokidee_server *server) {
 
 /* The other way a logout ends: we stopped waiting. See LOGOUT_TIMEOUT_MS. */
 static int session_logout_timeout(void *data) {
-	struct pokidee_server *server = data;
+	struct perennis_server *server = data;
 	wlr_log(WLR_INFO, "session: logout timed out, %d window(s) never closed",
 		wl_list_length(&server->toplevels));
 	wl_display_terminate(server->wl_display);
@@ -2437,7 +2437,7 @@ int main(int argc, char *argv[]) {
 		return 0;
 	}
 
-	struct pokidee_server server = {0};
+	struct perennis_server server = {0};
 	/* The Wayland display is managed by libwayland. It handles accepting
 	 * clients from the Unix socket, managing Wayland globals, and so on. */
 	server.wl_display = wl_display_create();
@@ -2567,7 +2567,7 @@ int main(int argc, char *argv[]) {
 		&server.new_decoration);
 
 	/* The shell's window list. Standard protocol, so the Dock is just another
-	 * taskbar client and nothing here is Pokidee-specific. */
+	 * taskbar client and nothing here is Perennis-specific. */
 	server.foreign_toplevels =
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 
@@ -2584,11 +2584,11 @@ int main(int argc, char *argv[]) {
 	wl_global_create(server.wl_display, &org_kde_kwin_appmenu_manager_interface,
 		2, &server, appmenu_bind);
 	/* 그 주소를 셸에 밀어줄 통로. KDE 프로토콜에 이벤트가 없어서 따로 만든다. */
-	wl_global_create(server.wl_display, &pokidee_appmenu_v1_interface, 1,
+	wl_global_create(server.wl_display, &perennis_appmenu_v1_interface, 1,
 		&server, appmenu_shell_bind);
 	/* 반대 방향 — 셸이 컴포지터에게 세션을 끝내달라고 요청하는 통로. 로그아웃이
 	 * pkill이 아니라 이걸 타야 앱이 저장할 틈을 얻는다. */
-	wl_global_create(server.wl_display, &pokidee_session_v1_interface, 1,
+	wl_global_create(server.wl_display, &perennis_session_v1_interface, 1,
 		&server, session_bind);
 
 	/*
@@ -2614,7 +2614,7 @@ int main(int argc, char *argv[]) {
 	 *
 	 * And more comments are sprinkled throughout the notify functions above.
 	 */
-	server.cursor_mode = POKIDEE_CURSOR_PASSTHROUGH;
+	server.cursor_mode = PERENNIS_CURSOR_PASSTHROUGH;
 	server.cursor_motion.notify = server_cursor_motion;
 	wl_signal_add(&server.cursor->events.motion, &server.cursor_motion);
 	server.cursor_motion_absolute.notify = server_cursor_motion_absolute;

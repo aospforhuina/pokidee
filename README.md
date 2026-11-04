@@ -1,4 +1,4 @@
-# Pokidee
+# Perennis
 
 나만의 Wayland 데스크톱 환경 — **wlroots 기반 컴포지터 + Qt6/QML 셸(100% 커스텀 드로잉)**.
 
@@ -77,11 +77,11 @@
 VM의 tty1에서:
 
 ```sh
-cd ~/pokidee && ./run.sh
+cd ~/perennis && ./run.sh
 ```
 
 pull → 빌드 → 컴포지터 실행 → 로그 전송까지 한 번에 한다.
-로그는 `/tmp/pokidee-run.log`(컴포지터)와 `/tmp/dock.log`(셸)에 남는다.
+로그는 `/tmp/perennis-run.log`(컴포지터)와 `/tmp/dock.log`(셸)에 남는다.
 
 ## VM 준비 (최초 1회, VM에서 직접 실행)
 
@@ -102,7 +102,7 @@ pull → 빌드 → 컴포지터 실행 → 로그 전송까지 한 번에 한�
 ## 저장소 구조
 
 ```
-pokidee/
+perennis/
 ├── README.md          # 이 문서 — 사용자용
 ├── plan.md            # 설계·구현 상세
 ├── run.sh             # VM: pull + 빌드 + 실행 + 로그 전송

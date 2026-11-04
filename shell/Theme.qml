@@ -1,4 +1,4 @@
-// Pokidee 디자인 토큰 — macOS Mojave 기준.
+// Perennis 디자인 토큰 — macOS Mojave 기준.
 //
 // 셸의 모든 색·크기가 여기 모인다. 디자인을 고칠 때 이 파일만 보면 되도록
 // 다른 QML에는 리터럴을 두지 않는다.
@@ -52,7 +52,7 @@ QtObject {
     readonly property color dot: "#8b8b8b"         // 실행 중 표시 점
 
     // ---- 메뉴바 ----
-    // 아래 barHeight는 컴포지터의 TITLEBAR_H(pokidee.c)와 같은 값이어야 한다.
+    // 아래 barHeight는 컴포지터의 TITLEBAR_H(perennis.c)와 같은 값이어야 한다.
     // 어긋나면 최대화한 창의 타이틀바와 메뉴바 높이가 달라 보인다.
     readonly property int barHeight: 22
     readonly property int barPadding: 21 // 실측 좌 21, 우 24
@@ -115,7 +115,7 @@ QtObject {
     // 구분선(전체 폭, 2px)은 눈으로는 알 수 없던 값이다.
     //
     // menuMaxHeight는 표면 높이를 정한다 — 컴포지터가 layer surface를 첫 commit
-    // 에서만 configure하므로(pokidee.c의 layer_surface_handle_commit) 메뉴가
+    // 에서만 configure하므로(perennis.c의 layer_surface_handle_commit) 메뉴가
     // 열릴 때 표면을 늘릴 수 없다. 처음부터 이만큼 확보해 두고 입력만 마스크로
     // 좁힌다 (Dock이 라벨 띠를 확보해 두는 것과 같다). 이보다 긴 메뉴는 잘린다.
     readonly property int menuMaxHeight: 420

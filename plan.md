@@ -1,4 +1,4 @@
-# Pokidee 구현 계획 · 상세
+# Perennis 구현 계획 · 상세
 
 사용자용 요약은 [README.md](README.md). 이 문서는 설계 결정, 구현 상세, 검증
 방법, 앞으로 할 일을 담는다.
@@ -29,7 +29,7 @@ KDE 디자인에 만족하지 못해 **직접 UI/UX를 정하는 Wayland 데스�
 | 타이틀바 텍스트 | **넣지 않음** (색 막대 + 버튼 3개만) | wlroots에 텍스트 렌더 API가 없음 |
 | 애니메이션 | **위치 슬라이드만** (페이드 아님) | `wlr_scene_rect`에 opacity가 없다(버퍼에만 있음) → 타이틀바가 페이드에서 빠져 어색해짐 |
 | CSD 클라이언트 | **항상 `SERVER_SIDE` 강제** | 요청은 선호일 뿐이고 `set_mode`는 컴포지터 결정. 창마다 모양이 달라지는 걸 막는다 |
-| 출력 모드 | `POKIDEE_OUTPUT_MODE=WxH` 환경변수, 없으면 EDID 최우선 | VM의 bochs가 실제 화면(1920x1080)보다 작은 1280x800을 "최우선"으로 알려준다 |
+| 출력 모드 | `PERENNIS_OUTPUT_MODE=WxH` 환경변수, 없으면 EDID 최우선 | VM의 bochs가 실제 화면(1920x1080)보다 작은 1280x800을 "최우선"으로 알려준다 |
 | 내장 앱 | **컴포지터에 넣지 않는다** — 터미널·설정은 별도 클라이언트 | 컴포지터 코드 비대화 방지 |
 | XWayland | **범위 제외** | Firefox가 Wayland 네이티브. X11 surface 핸들러 일습을 새로 만들어야 해서 M4에서 가장 큼 |
 
@@ -42,10 +42,10 @@ KDE 디자인에 만족하지 못해 **직접 UI/UX를 정하는 Wayland 데스�
 검증은 VM tty1 루프로만 한다:
 
 ```sh
-cd ~/pokidee && ./run.sh
+cd ~/perennis && ./run.sh
 ```
 
-사용자가 실행하고, 메인컴에서 SSH로 `/tmp/pokidee-run.log`·`/tmp/dock.log`를
+사용자가 실행하고, 메인컴에서 SSH로 `/tmp/perennis-run.log`·`/tmp/dock.log`를
 읽는다. **키보드·마우스 동작은 직접 볼 수 없으므로 사용자 확인이 필수다.**
 headless 백엔드는 기동 확인(무크래시)에만 쓴다.
 
@@ -57,7 +57,7 @@ headless 백엔드는 기동 확인(무크래시)에만 쓴다.
 ```sh
 # 크래시 원인 — 백트레이스보다 assert 메시지가 훨씬 빠르다
 coredumpctl list
-coredumpctl dump <PID> | strings | grep -iE "assert|pokidee\.c"
+coredumpctl dump <PID> | strings | grep -iE "assert|perennis\.c"
 
 # kate 같은 앱이 어떤 환경으로 떴는지
 tr '\0' '\n' < /proc/$(pgrep -x kate | head -1)/environ | grep QT_WAYLAND
@@ -95,7 +95,7 @@ VM에서 한 번 더 돌린다:
 
 ```sh
 ssh arch@arch.tail622efe.ts.net \
-  'cd ~/pokidee/shell && /usr/lib/qt6/bin/qmllint -I /usr/lib/qt6/qml *.qml'
+  'cd ~/perennis/shell && /usr/lib/qt6/bin/qmllint -I /usr/lib/qt6/qml *.qml'
 ```
 
 **기준선(VM, 7ec05b6): 경고 92개** (`missing-property` 85 + `unqualified` 7).
@@ -123,7 +123,7 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
 - pkg-config 이름은 **`wlroots-0.20`** (`wlroots` 아님)
 - **소스 정본: `https://gitlab.freedesktop.org/wlroots/wlroots.git` (tag `0.20.2`)**
   ⚠️ GitHub `swaywm/wlroots`는 2022년 archived — 낡은 API
-- VM: bochs GPU가 1280x800을 최우선 모드로 알려줌 → `POKIDEE_OUTPUT_MODE` 필요
+- VM: bochs GPU가 1280x800을 최우선 모드로 알려줌 → `PERENNIS_OUTPUT_MODE` 필요
 - VM에 GPU 없음 → 컴포지터는 GLES2 렌더러, 셸은 `QT_QUICK_BACKEND=software`
 - VM에 **한글 폰트 없음** → 셸 텍스트는 전부 영어
 - VM 아이콘 테마: `adwaita-icon-theme` 51은 symbolic만 넣어 앱 아이콘이 없다.
@@ -136,7 +136,7 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
 
 ```
 toplevel_tree
- └── scene_tree          ← 래퍼. node.data = pokidee_toplevel
+ └── scene_tree          ← 래퍼. node.data = perennis_toplevel
       ├── titlebar (rect + 버튼 3개, y=0)
       └── surface_tree   ← wlr_scene_xdg_surface_create() 결과 (y=TITLEBAR_H)
 ```
@@ -158,7 +158,7 @@ QML은 **프로퍼티 읽기만** 의존성으로 잡고 함수 호출은 잡지
 ## 마일스톤 진행 상황
 
 ### M1 — 기본 컴포지터 ✅
-tinywl 0.20.2 포크. `compositor/src/pokidee.c`.
+tinywl 0.20.2 포크. `compositor/src/perennis.c`.
 
 ### M2 — layer-shell ✅
 `wlr_layer_shell_v1_create(display, 4)`.
@@ -193,7 +193,7 @@ tinywl 0.20.2 포크. `compositor/src/pokidee.c`.
   `wl_event_source_timer_update(…, 16)`). 창 map 시 24px 아래에서 올라오기,
   최소화/복원 슬라이드, 최대화 토글 위치 보간(~150ms ease-out).
   **해결된 불확실성:** 타이머 콜백의 노드 변경만으로 프레임이 갱신된다 —
-  `output_frame`(pokidee.c:922)이 매 프레임 `wlr_scene_output_commit()`을
+  `output_frame`(perennis.c:922)이 매 프레임 `wlr_scene_output_commit()`을
   부르므로 명시 호출이 필요 없다
 - **HiDPI** — `wlr_viewporter_create()` + `wlr_fractional_scale_manager_v1_create()`.
   실제 배율 지정은 하지 않는다(출력이 저해상도라 scale=1이 정답)
@@ -242,7 +242,7 @@ Wayland에는 "활성 창의 메뉴가 어디 있는가"를 알려주는 표준�
 |---|---|---|
 | 1 | appmenu 프로토콜 벤더링 + 광고 | `c9aaa0f` |
 | 2 | `create`/`set_address` 수신 + toplevel 역참조 | `bb772dd`, `dd5dd95` |
-| 3 | 자체 프로토콜(`pokidee_appmenu_v1`)로 셸에 주소 전달 | `c7197e5`, `26733c8`, `a404d4c` |
+| 3 | 자체 프로토콜(`perennis_appmenu_v1`)로 셸에 주소 전달 | `c7197e5`, `26733c8`, `a404d4c` |
 | 4 | 셸이 `GetLayout` 읽기 | `4217d22`, `3919258` |
 | 5 | TopBar 드롭다운 렌더 + 항목 클릭 전달 | `44f35ca`, `4127ed0`, `bdbca1e` |
 
@@ -278,7 +278,7 @@ libdbusmenu 경로(Firefox)가 둘 다 통과했다.
 앞 앱은 그대로다). `focus_toplevel()`은 NULL에 no-op이고 그 계약에 최소화 경로가
 기대고 있어서 따로 만들었다.
 
-상단바 맨 왼쪽 "Pokidee"는 macOS의  메뉴 자리다 (사용자가 짚어줌). 아이콘은 나중에
+상단바 맨 왼쪽 "Perennis"는 macOS의  메뉴 자리다 (사용자가 짚어줌). 아이콘은 나중에
 받기로 하고 지금은 이름을 쓴다.
 
 | # | 내용 | 커밋 |
@@ -291,10 +291,10 @@ libdbusmenu 경로(Firefox)가 둘 다 통과했다.
 깔린 닫기용 `MouseArea`로 내려가 메뉴가 닫혔다. 이제 항목·구분선이 클릭을 삼키고
 비활성·구분선이면 아무 일도 하지 않는다 (macOS와 같다).
 
-항목: `Pokidee 정보` / `잠자기` / `재시작…` / `시스템 종료…` / `로그아웃`.
+항목: `Perennis 정보` / `잠자기` / `재시작…` / `시스템 종료…` / `로그아웃`.
 재시작·종료는 polkit 정책이 `allow_active=yes`라 암호 없이 동작한다 (VM 확인:
 `/usr/share/polkit-1/actions/org.freedesktop.login1.policy`). **로그아웃만 `pkill -x
-pokidee`다** — 셸이 컴포지터를 끝낼 통로가 없다 (컴포지터를 끝내는 건 지금
+perennis`다** — 셸이 컴포지터를 끝낼 통로가 없다 (컴포지터를 끝내는 건 지금
 Alt+Escape뿐). 제대로 하려면 셸→컴포지터 요청 인터페이스가 필요하고, 그건 세션
 관리라는 별개 작업이다.
 
@@ -352,9 +352,9 @@ kate가 아무 반응이 없다는 것 말고는 알 길이 없었다 — 함정
   반투명으로 두면 뒤가 비치기만 하고 유리처럼 보이지 않으므로 실기에서만 가능.
   배경화면이 생겨서 이 격차가 이제 눈에 보인다 — 사용자가 "독 디자인이 그렇긴 하다"고 한 지점
 - **파이어폭스 창 버튼** — **결정: 지금은 회색 버튼으로 두고 넘어간다**
-  (사용자 결정 2026-10-27). 파이어폭스만의 문제이고 나머지 창(foot·kate)은 Pokidee가
+  (사용자 결정 2026-10-27). 파이어폭스만의 문제이고 나머지 창(foot·kate)은 Perennis가
   이미 왼쪽에 색 원 3개를 그린다. 색 원으로 만들려면 macOS풍 GTK 테마(WhiteSur 등)가
-  필요한데 VM 저장소에 없어 AUR 빌드가 필요하고, **실기 Pokidee에서는 어차피 셸/컴포지터가
+  필요한데 VM 저장소에 없어 AUR 빌드가 필요하고, **실기 Perennis에서는 어차피 셸/컴포지터가
   GTK 설정을 대신 제공해야 하므로 지금 VM에 깔면 두 번 일한다.** 함정 #6·#9 참고
 - ~~**파이어폭스 메뉴**~~ — 2026-10-31 사용자 확인 완료 (2차 검증 문단 참고)
 - **긴 메뉴의 나머지를 볼 방법이 없다** — menuMaxHeight를 넘는 항목은 지금 그냥
@@ -486,7 +486,7 @@ error: The following untracked working tree files would be overwritten by merge:
 ### 13. KDE appmenu에는 **이벤트가 하나도 없다** — 그리고 registrar가 관문이다
 `org_kde_kwin_appmenu`는 전부 클라이언트→컴포지터다(매니저는 `create`, 오브젝트는
 `set_address`/`release`). 컴포지터는 주소를 **받아 저장**할 수는 있어도 그걸 셸에
-밀어줄 길이 프로토콜에 없다 — 그래서 `pokidee-appmenu-v1`을 따로 광고한다.
+밀어줄 길이 프로토콜에 없다 — 그래서 `perennis-appmenu-v1`을 따로 광고한다.
 이벤트를 둘로 나누지 않고 `menu_changed(service, path)` 하나로 둔 이유는, 포커스가
 없는 것과 주소를 아직 안 알린 것이 셸에게는 같은 일이라 선 위에서도 같아야 하기
 때문이다.
@@ -506,7 +506,7 @@ error: The following untracked working tree files would be overwritten by merge:
 확인했다. **주소를 의심하기 전에 "왜 아무것도 안 뜨지"를 먼저 묻는다.**
 
 ### 15. wayland-client는 dispatch가 끝나도 flush하지 않는다
-셸이 `bound pokidee_appmenu_v1`을 찍었는데 컴포지터에는 bind 로그가 없었다.
+셸이 `bound perennis_appmenu_v1`을 찍었는데 컴포지터에는 bind 로그가 없었다.
 `wl_registry_bind`는 요청을 **큐에 넣을 뿐**이고, flush는 다음
 `wl_display_dispatch` 때 일어난다. 그 dispatch는 fd가 readable일 때만 도는데,
 컴포지터가 그 프로토콜로 아무것도 안 보내면 그때가 오지 않는다 — 요청이 영원히
@@ -560,7 +560,7 @@ main.moc:11:10: fatal error: QtCore/qtmochelpers.h: No such file or directory
 **`shell/main.moc`이 저장소에 남아 있던 것**이다 — 2026-10-12에 더 새 moc(6.12,
 VM 쪽 Qt)로 만들어 둔 산출물이 `.gitignore`에 가려 눈에 안 띄었고, `#include
 "main.moc"`은 **자기 디렉터리를 먼저** 보므로 내가 만든 moc 대신 그게 잡혔다.
-`.o`·`pokidee-shell`·프로토콜 스텁도 같이 남아 있었다.
+`.o`·`perennis-shell`·프로토콜 스텁도 같이 남아 있었다.
 
 `make`는 `.cpp`보다 `.moc`이 새로우면 다시 만들지 않으므로, 빌드 잔재를 다른
 Qt/다른 기계에서 가져오면 계속 깨진다. 증상이 "헤더가 없다"로 나와서 헤더를
@@ -610,7 +610,7 @@ dbusmenu를 아예 export하지 않아(`dbus-monitor`에 신호 0건) 관찰할 
 ## 열려 있는 항목
 
 - Dock 위에서 마우스를 휘두를 때 그래픽 지지직 — **VNC(SPICE) 아티팩트로 확인**
-  (닫음 2026-11-02: 사용자가 VNC 성능 문제라고 확인. Pokidee 렌더 문제가 아니다)
+  (닫음 2026-11-02: 사용자가 VNC 성능 문제라고 확인. Perennis 렌더 문제가 아니다)
 - `push-logs.sh`가 꺼져 있는 `arch@100.118.148.101`을 가리킴 — 재지정 필요
   (닫음 2026-10-31: 개발 기계는 우분투 상자다. `ubuntu@ubuntu.tail622efe.ts.net`으로
   바꿨고, VM에서 두 주소 모두 접속되는 것을 확인했다 — 함정 #14)

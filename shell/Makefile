@@ -18,18 +18,18 @@ FOREIGN_TOPLEVEL_O=wlr-foreign-toplevel-management-unstable-v1-protocol.o
 # 컴포지터가 광고하는 우리 프로토콜. 컴포지터와 셸이 **같은 계약**을 쓰므로
 # XML을 복사해 두지 않고 컴포지터 쪽 파일을 그대로 본다 — 복사본을 두면
 # 한쪽만 고쳐도 조용히 갈라진다.
-POKIDEE_APPMENU_XML=../compositor/protocol/pokidee-appmenu-v1.xml
-POKIDEE_APPMENU_H=pokidee-appmenu-v1-client-protocol.h
-POKIDEE_APPMENU_C=pokidee-appmenu-v1-protocol.c
-POKIDEE_APPMENU_O=pokidee-appmenu-v1-protocol.o
+PERENNIS_APPMENU_XML=../compositor/protocol/perennis-appmenu-v1.xml
+PERENNIS_APPMENU_H=perennis-appmenu-v1-client-protocol.h
+PERENNIS_APPMENU_C=perennis-appmenu-v1-protocol.c
+PERENNIS_APPMENU_O=perennis-appmenu-v1-protocol.o
 
 # 반대 방향 — 셸이 컴포지터로 보내는 요청. 같은 이유로 같은 XML을 본다.
-POKIDEE_SESSION_XML=../compositor/protocol/pokidee-session-v1.xml
-POKIDEE_SESSION_H=pokidee-session-v1-client-protocol.h
-POKIDEE_SESSION_C=pokidee-session-v1-protocol.c
-POKIDEE_SESSION_O=pokidee-session-v1-protocol.o
+PERENNIS_SESSION_XML=../compositor/protocol/perennis-session-v1.xml
+PERENNIS_SESSION_H=perennis-session-v1-client-protocol.h
+PERENNIS_SESSION_C=perennis-session-v1-protocol.c
+PERENNIS_SESSION_O=perennis-session-v1-protocol.o
 
-all: pokidee-shell
+all: perennis-shell
 
 # 벤더링한 프로토콜에서 클라이언트 스텁을 만든다 (컴포지터 Makefile과 같은 방식).
 $(FOREIGN_TOPLEVEL_H): $(FOREIGN_TOPLEVEL_XML)
@@ -37,41 +37,41 @@ $(FOREIGN_TOPLEVEL_H): $(FOREIGN_TOPLEVEL_XML)
 $(FOREIGN_TOPLEVEL_C): $(FOREIGN_TOPLEVEL_XML)
 	$(WAYLAND_SCANNER) private-code $< $@
 
-$(POKIDEE_APPMENU_H): $(POKIDEE_APPMENU_XML)
+$(PERENNIS_APPMENU_H): $(PERENNIS_APPMENU_XML)
 	$(WAYLAND_SCANNER) client-header $< $@
-$(POKIDEE_APPMENU_C): $(POKIDEE_APPMENU_XML)
+$(PERENNIS_APPMENU_C): $(PERENNIS_APPMENU_XML)
 	$(WAYLAND_SCANNER) private-code $< $@
 
-$(POKIDEE_SESSION_H): $(POKIDEE_SESSION_XML)
+$(PERENNIS_SESSION_H): $(PERENNIS_SESSION_XML)
 	$(WAYLAND_SCANNER) client-header $< $@
-$(POKIDEE_SESSION_C): $(POKIDEE_SESSION_XML)
+$(PERENNIS_SESSION_C): $(PERENNIS_SESSION_XML)
 	$(WAYLAND_SCANNER) private-code $< $@
 
 # Q_OBJECT 때문에 moc가 필요하다.
 main.moc: main.cpp
 	$(MOC) $< -o $@
 
-main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H) $(POKIDEE_APPMENU_H) \
-		$(POKIDEE_SESSION_H)
+main.o: main.cpp main.moc $(FOREIGN_TOPLEVEL_H) $(PERENNIS_APPMENU_H) \
+		$(PERENNIS_SESSION_H)
 	$(CXX) -c main.cpp -g -Wall $(CXXFLAGS) -o $@
 
 $(FOREIGN_TOPLEVEL_O): $(FOREIGN_TOPLEVEL_C) $(FOREIGN_TOPLEVEL_H)
 	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
 
-$(POKIDEE_APPMENU_O): $(POKIDEE_APPMENU_C) $(POKIDEE_APPMENU_H)
+$(PERENNIS_APPMENU_O): $(PERENNIS_APPMENU_C) $(PERENNIS_APPMENU_H)
 	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
 
-$(POKIDEE_SESSION_O): $(POKIDEE_SESSION_C) $(POKIDEE_SESSION_H)
+$(PERENNIS_SESSION_O): $(PERENNIS_SESSION_C) $(PERENNIS_SESSION_H)
 	$(CC) -c $< -g -Wall $(shell $(PKG_CONFIG) --cflags $(WAYLAND_PKGS)) -o $@
 
-pokidee-shell: main.o $(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_O) \
-		$(POKIDEE_SESSION_O)
+perennis-shell: main.o $(FOREIGN_TOPLEVEL_O) $(PERENNIS_APPMENU_O) \
+		$(PERENNIS_SESSION_O)
 	$(CXX) $^ -g -pie $(LIBS) -o $@
 
 clean:
-	rm -f pokidee-shell main.o main.moc $(FOREIGN_TOPLEVEL_H) $(FOREIGN_TOPLEVEL_C) \
-		$(FOREIGN_TOPLEVEL_O) $(POKIDEE_APPMENU_H) $(POKIDEE_APPMENU_C) \
-		$(POKIDEE_APPMENU_O) $(POKIDEE_SESSION_H) $(POKIDEE_SESSION_C) \
-		$(POKIDEE_SESSION_O)
+	rm -f perennis-shell main.o main.moc $(FOREIGN_TOPLEVEL_H) $(FOREIGN_TOPLEVEL_C) \
+		$(FOREIGN_TOPLEVEL_O) $(PERENNIS_APPMENU_H) $(PERENNIS_APPMENU_C) \
+		$(PERENNIS_APPMENU_O) $(PERENNIS_SESSION_H) $(PERENNIS_SESSION_C) \
+		$(PERENNIS_SESSION_O)
 
 .PHONY: all clean

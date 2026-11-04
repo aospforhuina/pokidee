@@ -2,7 +2,7 @@
 <!--
   셸이 컴포지터에게 "세션을 끝내라"고 요청하는 통로.
 
-  방향이 pokidee-appmenu-v1과 반대다: 저쪽은 컴포지터가 셸에 밀어주는 이벤트뿐이고
+  방향이 perennis-appmenu-v1과 반대다: 저쪽은 컴포지터가 셸에 밀어주는 이벤트뿐이고
   이쪽은 셸이 컴포지터에 보내는 요청뿐이다. 한 인터페이스에 두 방향을 섞으면 어느
   쪽이 결정권자인지가 흐려지므로 나눠 둔다.
 
@@ -13,8 +13,8 @@
   재시작·종료·절전은 넣지 않는다. 그건 systemctl로 이미 동작하고(VM 확인: polkit
   정책이 allow_active=yes), 컴포지터를 거쳐도 나아지는 것이 없다.
 -->
-<protocol name="pokidee_session">
-  <interface name="pokidee_session_v1" version="1">
+<protocol name="perennis_session">
+  <interface name="perennis_session_v1" version="1">
     <description summary="ending the session">
       One request and no events. The compositor never tells the shell whether the
       logout succeeded — it either closes every window and terminates, or the

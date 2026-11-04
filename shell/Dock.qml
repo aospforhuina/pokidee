@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// Pokidee dock — a floating, fully custom-drawn dock.
+// Perennis dock — a floating, fully custom-drawn dock.
 //
 // Everything here is drawn from primitives (Rectangle/Row/Text): no Qt Quick
 // Controls, so the look is entirely ours. C++ only supplies what QML cannot do:

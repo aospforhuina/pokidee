@@ -1,4 +1,4 @@
-// Pokidee 셸 진입점.
+// Perennis 셸 진입점.
 //
 // QML에는 없는 세 가지만 C++이 맡는다: 앱 실행(QProcess), 창 목록(Wayland),
 // 창의 입력 영역(QRegion). 그리는 건 전부 main.qml이 한다
@@ -31,8 +31,8 @@
 
 #include <wayland-client.h>
 
-#include "pokidee-appmenu-v1-client-protocol.h"
-#include "pokidee-session-v1-client-protocol.h"
+#include "perennis-appmenu-v1-client-protocol.h"
+#include "perennis-session-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 class Launcher : public QObject {
@@ -238,7 +238,7 @@ const zwlr_foreign_toplevel_handle_v1_listener WindowList::handleListener = {
 WindowList::WindowList(QObject *parent) : QObject(parent) {
 	m_display = wl_display_connect(nullptr);
 	if (m_display == nullptr) {
-		qWarning("pokidee-shell: cannot reach the compositor, no window list");
+		qWarning("perennis-shell: cannot reach the compositor, no window list");
 		return;
 	}
 
@@ -404,7 +404,7 @@ void WindowList::refresh() {
 		m_activeApp = activeApp;
 		// M6 5단계의 확인 지점이다. 6단계에서 상단바가 이 값을 눈으로 보여주면
 		// 이 줄은 지워도 된다.
-		qInfo("pokidee-shell: active app -> '%s'", qUtf8Printable(activeApp));
+		qInfo("perennis-shell: active app -> '%s'", qUtf8Printable(activeApp));
 		emit activeAppChanged();
 	}
 	if (minimizedExists != m_minimizedExists) {
@@ -588,7 +588,7 @@ static QVariantMap readMenuItem(const QDBusArgument &arg) {
 // 컴포지터가 알려주는 "지금 앞에 있는 창의 메뉴 주소".
 //
 // KDE appmenu 프로토콜에는 이벤트가 하나도 없어서, 컴포지터가 따로 광고하는
-// pokidee-appmenu-v1으로 받는다 (compositor/protocol/pokidee-appmenu-v1.xml).
+// perennis-appmenu-v1으로 받는다 (compositor/protocol/perennis-appmenu-v1.xml).
 // 셸은 "누가 활성인가"를 스스로 판단하지 않는다 — 그 판단은 컴포지터가 하고
 // 여기는 온 값을 그대로 받는다.
 //
@@ -642,7 +642,7 @@ private:
 	static void registryGlobalCb(void *data, wl_registry *registry, uint32_t name,
 		const char *interface, uint32_t version);
 	static void registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t name);
-	static void menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
+	static void menuChangedCb(void *data, perennis_appmenu_v1 *handle,
 		const char *serviceName, const char *objectPath);
 
 	QString m_service;
@@ -657,20 +657,20 @@ private:
 
 	wl_display *m_display = nullptr;
 	wl_registry *m_registry = nullptr;
-	pokidee_appmenu_v1 *m_appmenu = nullptr;
+	perennis_appmenu_v1 *m_appmenu = nullptr;
 	QSocketNotifier *m_notifier = nullptr;
 
-	static const pokidee_appmenu_v1_listener menuListener;
+	static const perennis_appmenu_v1_listener menuListener;
 };
 
-const pokidee_appmenu_v1_listener AppMenu::menuListener = {
+const perennis_appmenu_v1_listener AppMenu::menuListener = {
 	.menu_changed = menuChangedCb,
 };
 
 AppMenu::AppMenu(QObject *parent) : QObject(parent) {
 	m_display = wl_display_connect(nullptr);
 	if (m_display == nullptr) {
-		qWarning("pokidee-shell: cannot reach the compositor, no menus");
+		qWarning("perennis-shell: cannot reach the compositor, no menus");
 		return;
 	}
 
@@ -700,7 +700,7 @@ AppMenu::~AppMenu() {
 	// QSocketNotifier가 먼저 죽어야 dispatch가 끊긴 fd를 건드리지 않는다.
 	delete m_notifier;
 	if (m_appmenu != nullptr) {
-		pokidee_appmenu_v1_destroy(m_appmenu);
+		perennis_appmenu_v1_destroy(m_appmenu);
 	}
 	if (m_registry != nullptr) {
 		wl_registry_destroy(m_registry);
@@ -712,10 +712,10 @@ AppMenu::~AppMenu() {
 
 void AppMenu::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
 	Q_UNUSED(version);
-	if (qstrcmp(interface, pokidee_appmenu_v1_interface.name) == 0 && m_appmenu == nullptr) {
-		m_appmenu = static_cast<pokidee_appmenu_v1 *>(
-			wl_registry_bind(m_registry, name, &pokidee_appmenu_v1_interface, 1));
-		pokidee_appmenu_v1_add_listener(m_appmenu, &menuListener, this);
+	if (qstrcmp(interface, perennis_appmenu_v1_interface.name) == 0 && m_appmenu == nullptr) {
+		m_appmenu = static_cast<perennis_appmenu_v1 *>(
+			wl_registry_bind(m_registry, name, &perennis_appmenu_v1_interface, 1));
+		perennis_appmenu_v1_add_listener(m_appmenu, &menuListener, this);
 		// bind는 요청일 뿐이라 밀어내지 않으면 컴포지터에 닿지 않는다.
 		// dispatch가 끝나도 wayland-client는 자동 flush하지 않고 **다음**
 		// wl_display_dispatch 때 flush하는데, 그 dispatch는 fd가 readable일 때만
@@ -723,7 +723,7 @@ void AppMenu::registryGlobal(uint32_t name, const char *interface, uint32_t vers
 		// (KDE appmenu에 이벤트가 없다) 그때가 오지 않아 요청이 큐에 갇힌다.
 		// WindowList가 이 함정을 피해가는 건 생성자에서 roundtrip을 하기 때문이다.
 		wl_display_flush(m_display);
-		qWarning("pokidee-shell: bound pokidee_appmenu_v1");
+		qWarning("perennis-shell: bound perennis_appmenu_v1");
 	}
 }
 
@@ -739,7 +739,7 @@ void AppMenu::registryGlobalRemoveCb(void *data, wl_registry *registry, uint32_t
 	Q_UNUSED(name);
 }
 
-void AppMenu::menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
+void AppMenu::menuChangedCb(void *data, perennis_appmenu_v1 *handle,
 		const char *serviceName, const char *objectPath) {
 	Q_UNUSED(handle);
 	AppMenu *self = static_cast<AppMenu *>(data);
@@ -747,7 +747,7 @@ void AppMenu::menuChangedCb(void *data, pokidee_appmenu_v1 *handle,
 	self->m_objectPath = QString::fromUtf8(objectPath);
 	// 진단용. 여기서 직접 남긴다 — 시그널에 기대면 컴포지터가 bind 직후
 	// 보내는 첫 값을 연결 전에 받아 조용히 버릴 수 있다.
-	qWarning("pokidee-shell: menu -> service='%s' path='%s'", serviceName, objectPath);
+	qWarning("perennis-shell: menu -> service='%s' path='%s'", serviceName, objectPath);
 	emit self->menuChanged();
 	self->refreshMenu();
 }
@@ -802,7 +802,7 @@ void AppMenu::refreshMenu() {
 		// 메시지에서 QVariant로 꺼내면 캐스트라서 문제가 없다.
 		const QDBusMessage reply = watcher->reply();
 		if (reply.type() == QDBusMessage::ErrorMessage) {
-			qWarning("pokidee-shell: GetLayout 실패: %s",
+			qWarning("perennis-shell: GetLayout 실패: %s",
 				qPrintable(reply.errorMessage()));
 			setMenus(QVariantList());
 			return;
@@ -810,7 +810,7 @@ void AppMenu::refreshMenu() {
 
 		const QVariantList args = reply.arguments();
 		if (args.size() < 2) {
-			qWarning("pokidee-shell: GetLayout 응답이 이상하다 (%d개 인자)",
+			qWarning("perennis-shell: GetLayout 응답이 이상하다 (%d개 인자)",
 				static_cast<int>(args.size()));
 			setMenus(QVariantList());
 			return;
@@ -818,7 +818,7 @@ void AppMenu::refreshMenu() {
 
 		QVariantList root = readMenuItem(args.at(1).value<QDBusArgument>())
 			.value(QStringLiteral("children")).toList();
-		qWarning("pokidee-shell: 메뉴 %d개", static_cast<int>(root.size()));
+		qWarning("perennis-shell: 메뉴 %d개", static_cast<int>(root.size()));
 		setMenus(root);
 	});
 }
@@ -860,7 +860,7 @@ void AppMenu::click(int id) {
 // 로그아웃이 여기 있어야 하는 이유: 컴포지터를 끝낼 수 있는 것은 컴포지터뿐이다.
 // 셸이 할 수 있는 일은 프로세스를 죽이는 것(pkill)뿐인데 그러면 앱이 저장할 틈도
 // 없이 연결이 끊긴다. 이 요청을 받으면 컴포지터가 창을 정중히 닫고 스스로 끝난다
-// (compositor/protocol/pokidee-session-v1.xml).
+// (compositor/protocol/perennis-session-v1.xml).
 class Session : public QObject {
 	Q_OBJECT
 public:
@@ -880,13 +880,13 @@ private:
 
 	wl_display *m_display = nullptr;
 	wl_registry *m_registry = nullptr;
-	pokidee_session_v1 *m_session = nullptr;
+	perennis_session_v1 *m_session = nullptr;
 };
 
 Session::Session(QObject *parent) : QObject(parent) {
 	m_display = wl_display_connect(nullptr);
 	if (m_display == nullptr) {
-		qWarning("pokidee-shell: cannot reach the compositor, no logout");
+		qWarning("perennis-shell: cannot reach the compositor, no logout");
 		return;
 	}
 
@@ -905,7 +905,7 @@ Session::Session(QObject *parent) : QObject(parent) {
 
 Session::~Session() {
 	if (m_session != nullptr) {
-		pokidee_session_v1_destroy(m_session);
+		perennis_session_v1_destroy(m_session);
 	}
 	if (m_registry != nullptr) {
 		wl_registry_destroy(m_registry);
@@ -917,9 +917,9 @@ Session::~Session() {
 
 void Session::registryGlobal(uint32_t name, const char *interface, uint32_t version) {
 	Q_UNUSED(version);
-	if (qstrcmp(interface, pokidee_session_v1_interface.name) == 0 && m_session == nullptr) {
-		m_session = static_cast<pokidee_session_v1 *>(
-			wl_registry_bind(m_registry, name, &pokidee_session_v1_interface, 1));
+	if (qstrcmp(interface, perennis_session_v1_interface.name) == 0 && m_session == nullptr) {
+		m_session = static_cast<perennis_session_v1 *>(
+			wl_registry_bind(m_registry, name, &perennis_session_v1_interface, 1));
 	}
 }
 
@@ -939,10 +939,10 @@ void Session::logout() {
 	// 컴포지터가 이 인터페이스를 광고하지 않으면 아무 일도 일어나지 않는다.
 	// 메뉴는 눌리는데 화면이 그대로면 원인을 찾을 데가 없으므로 여기서 알린다.
 	if (m_session == nullptr) {
-		qWarning("pokidee-shell: no pokidee_session_v1 — cannot log out");
+		qWarning("perennis-shell: no perennis_session_v1 — cannot log out");
 		return;
 	}
-	pokidee_session_v1_logout(m_session);
+	perennis_session_v1_logout(m_session);
 	// 요청은 밀어내야 컴포지터에 닿는다. 이 뒤로는 이벤트 루프가 돌지 않아도
 	// 상관없다 — 받을 이벤트가 없다.
 	wl_display_flush(m_display);
@@ -969,17 +969,17 @@ public:
 	explicit AppMenuRegistrar(QObject *parent = nullptr) : QObject(parent) {
 		QDBusConnection bus = QDBusConnection::sessionBus();
 		if (!bus.isConnected()) {
-			qWarning("pokidee-shell: 세션 버스가 없다 — 앱이 메뉴를 내놓지 않는다");
+			qWarning("perennis-shell: 세션 버스가 없다 — 앱이 메뉴를 내놓지 않는다");
 			return;
 		}
 		const QString path = QStringLiteral("/com/canonical/AppMenu/Registrar");
 		if (!bus.registerObject(path, this, QDBusConnection::ExportAllSlots)) {
-			qWarning("pokidee-shell: registrar 객체를 올리지 못했다 (%s)",
+			qWarning("perennis-shell: registrar 객체를 올리지 못했다 (%s)",
 				qPrintable(path));
 			return;
 		}
 		if (!bus.registerService(QStringLiteral("com.canonical.AppMenu.Registrar"))) {
-			qWarning("pokidee-shell: registrar 이름을 잡지 못했다 — 다른 셸이 점유 중?");
+			qWarning("perennis-shell: registrar 이름을 잡지 못했다 — 다른 셸이 점유 중?");
 		}
 	}
 
@@ -988,12 +988,12 @@ public slots:
 	// 없다 — 주소는 컴포지터가 따로 받는다. 여기서는 앱이 이름을 확인하고
 	// 호출을 에러 없이 끝낼 수 있게 하는 것이 목적이다.
 	void RegisterWindow(uint windowId, const QString &menuObjectPath) {
-		qInfo("pokidee-shell: registrar: RegisterWindow(%u, %s)", windowId,
+		qInfo("perennis-shell: registrar: RegisterWindow(%u, %s)", windowId,
 			qPrintable(menuObjectPath));
 	}
 
 	void UnregisterWindow(uint windowId) {
-		qInfo("pokidee-shell: registrar: UnregisterWindow(%u)", windowId);
+		qInfo("perennis-shell: registrar: UnregisterWindow(%u)", windowId);
 	}
 };
 
@@ -1032,7 +1032,7 @@ int main(int argc, char *argv[]) {
 		// 폰트를 못 찾으면 셸은 조용히 DejaVu Sans로 그린다. 눈으로는 "폰트가
 		// 이상하다"로만 보이므로 여기서 알린다.
 		if (files.isEmpty()) {
-			qInfo("pokidee-shell: %s 에 폰트 없음 — 시스템 폰트로 그린다",
+			qInfo("perennis-shell: %s 에 폰트 없음 — 시스템 폰트로 그린다",
 				qPrintable(fontsDir.absolutePath()));
 		}
 	}

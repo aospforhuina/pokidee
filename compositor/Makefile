@@ -7,7 +7,7 @@ LIBS!=$(PKG_CONFIG) --libs $(PKGS)
 
 WAYLAND_SCANNER?=$(shell $(PKG_CONFIG) --variable=wayland_scanner wayland-scanner)
 
-all: pokidee
+all: perennis
 
 # Vendored protocol; wlroots's layer-shell header requires the generated one.
 wlr-layer-shell-unstable-v1-protocol.h: protocol/wlr-layer-shell-unstable-v1.xml
@@ -26,41 +26,41 @@ appmenu-protocol.c: protocol/appmenu.xml
 
 # 우리가 만든 프로토콜. 컴포지터가 유일한 구현이므로 여기에도 private-code가
 # 필요하다 (layer-shell은 wlroots가 심볼을 갖고 있어서 헤더만으로 됐다).
-pokidee-appmenu-server-protocol.h: protocol/pokidee-appmenu-v1.xml
+perennis-appmenu-server-protocol.h: protocol/perennis-appmenu-v1.xml
 	$(WAYLAND_SCANNER) server-header $< $@
-pokidee-appmenu-protocol.c: protocol/pokidee-appmenu-v1.xml
+perennis-appmenu-protocol.c: protocol/perennis-appmenu-v1.xml
 	$(WAYLAND_SCANNER) private-code $< $@
 
 # 셸이 보내는 요청만 있는 프로토콜. appmenu와 마찬가지로 우리가 유일한
 # 구현이라 private-code가 필요하다.
-pokidee-session-server-protocol.h: protocol/pokidee-session-v1.xml
+perennis-session-server-protocol.h: protocol/perennis-session-v1.xml
 	$(WAYLAND_SCANNER) server-header $< $@
-pokidee-session-protocol.c: protocol/pokidee-session-v1.xml
+perennis-session-protocol.c: protocol/perennis-session-v1.xml
 	$(WAYLAND_SCANNER) private-code $< $@
 
-src/pokidee.o: src/pokidee.c wlr-layer-shell-unstable-v1-protocol.h \
-		appmenu-server-protocol.h pokidee-appmenu-server-protocol.h \
-		pokidee-session-server-protocol.h
+src/perennis.o: src/perennis.c wlr-layer-shell-unstable-v1-protocol.h \
+		appmenu-server-protocol.h perennis-appmenu-server-protocol.h \
+		perennis-session-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -DWLR_USE_UNSTABLE -o $@
 
 appmenu-protocol.o: appmenu-protocol.c appmenu-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
 
-pokidee-appmenu-protocol.o: pokidee-appmenu-protocol.c pokidee-appmenu-server-protocol.h
+perennis-appmenu-protocol.o: perennis-appmenu-protocol.c perennis-appmenu-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
 
-pokidee-session-protocol.o: pokidee-session-protocol.c pokidee-session-server-protocol.h
+perennis-session-protocol.o: perennis-session-protocol.c perennis-session-server-protocol.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -o $@
 
-pokidee: src/pokidee.o appmenu-protocol.o pokidee-appmenu-protocol.o \
-		pokidee-session-protocol.o
+perennis: src/perennis.o appmenu-protocol.o perennis-appmenu-protocol.o \
+		perennis-session-protocol.o
 	$(CC) $^ -g -Werror $(CFLAGS) $(LDFLAGS) $(LIBS) -o $@
 
 clean:
-	rm -f pokidee src/pokidee.o appmenu-protocol.o appmenu-protocol.c \
-		pokidee-appmenu-protocol.o pokidee-appmenu-protocol.c \
-		pokidee-session-protocol.o pokidee-session-protocol.c \
+	rm -f perennis src/perennis.o appmenu-protocol.o appmenu-protocol.c \
+		perennis-appmenu-protocol.o perennis-appmenu-protocol.c \
+		perennis-session-protocol.o perennis-session-protocol.c \
 		wlr-layer-shell-unstable-v1-protocol.h appmenu-server-protocol.h \
-		pokidee-appmenu-server-protocol.h pokidee-session-server-protocol.h
+		perennis-appmenu-server-protocol.h perennis-session-server-protocol.h
 
 .PHONY: all clean
