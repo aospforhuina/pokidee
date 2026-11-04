@@ -11,9 +11,12 @@
 //   ./tools/qmlrender/qmlrender label-example.qml /tmp/label.png
 // (앞 두 환경 변수는 한 줄에 같이 준다)
 //
-// VM과 같은 조건(QT_QUICK_BACKEND=software)으로 돌리는 것이 핵심이다 —
-// VM에는 GPU가 없어서 셸이 소프트웨어 렌더러로 그린다. 여기서도 같이 맞춰야
-// "내 기계에서는 되는데 VM에서는 안 되는" 차이를 미리 만나지 않는다.
+// 여기서는 software로 돌린다 — 도형·선 굵기·정렬·글자 배치는 GL이든 software든
+// 같으므로 대부분의 검증에 이걸로 충분하고, 무엇보다 빠르고 확실하다.
+//
+// 단, **셰이더는 이걸로 검증할 수 없다.** software 백엔드는 ShaderEffect·
+// MultiEffect를 조용히 무시하므로, 그런 조각은 VM과 같은 opengl로 돌려야 한다
+// (셸은 VM에서 QT_QUICK_BACKEND=opengl로 뜬다 — session.sh 주석 참고).
 //
 // 한계: 폰트가 다르다. 개발 기계에는 Pretendard가 없어 글자 폭이 VM과
 // 다르다. 글자 폭에 따라 달라지는 것(말풍선 크기 등)은 VM에서 다시 봐야 한다.
