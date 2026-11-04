@@ -104,6 +104,12 @@ QtObject {
     readonly property int menuPadTop: 3           // 실측: 패널 위에서 첫 항목까지
     readonly property int menuPadLeft: 22         // 실측: 항목 글자 왼쪽. 넉넉하다
     readonly property int menuPadRight: 10        // 실측: 바로가기 오른쪽
+    // 항목 글자와 바로가기 사이의 **최소** 간격. 레퍼런스에는 상수로 잡히지
+    // 않는다 — 실측 35("Hide Others" ⌥⌘H)·53("Hide Finder" ⌘H)으로, 바로가기
+    // 열이 오른쪽 정렬이라 남는 자리가 그때그때 다르기 때문이다. 그래서 이 값은
+    // "이름이 길어도 바로가기에 닿지 않게" 하는 하한일 뿐이고, 레퍼런스의 두
+    // 줄은 이름이 짧아 어차피 이 하한에 걸리지 않는다 (35·53 > 10).
+    readonly property int menuShortcutGap: 10
     readonly property int menuTitlePad: 10        // 실측: 상단바 제목 좌우 여백
     readonly property int menuRadius: 6           // 실측: 아래 모서리에만
     readonly property color menuSurface: "#373737"

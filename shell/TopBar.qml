@@ -135,16 +135,21 @@ Window {
     readonly property var appNameItems: {
         var hasApp = windows.activeApp.length > 0;
         var name = root.activeAppName;
+        // 바로가기 글자는 앱이 준 dbusmenu의 shortcut을 읽은 것이 아니라 여기서
+        // 직접 적은 것이다 (우리 몫은 이 네 항목뿐이다). ⌘·⌥는 **Pretendard에
+        // 없는 글자**라 Qt가 다른 폰트로 넘겨 그린다 — 라벨과 획 굵기가 미묘하게
+        // 다르다. 네모(□)로 나오지는 않는다 (렌더해 확인했다).
         return [
             { label: "Hide " + name, enabled: hasApp, visible: true, separator: false,
-                action: "hide" },
+                action: "hide", shortcut: "⌘H" },
             { label: "Hide Others", enabled: hasApp, visible: true, separator: false,
-                action: "hideOthers" },
+                action: "hideOthers", shortcut: "⌥⌘H" },
             { label: "Show All", enabled: windows.minimizedExists, visible: true,
-                separator: false, action: "showAll" },
-            { label: "", enabled: false, visible: true, separator: true, action: "" },
+                separator: false, action: "showAll", shortcut: "" },
+            { label: "", enabled: false, visible: true, separator: true, action: "",
+                shortcut: "" },
             { label: "Quit " + name, enabled: hasApp, visible: true, separator: false,
-                action: "quit" }
+                action: "quit", shortcut: "⌘Q" }
         ];
     }
 
@@ -557,12 +562,35 @@ Window {
                         font.pixelSize: root.theme.fontSize
                     }
 
+                    // 바로가기 열. 왼쪽 정렬이 아니라 **오른쪽 끝을 menuPadRight에
+                    // 붙인다** — 실측: "⌘H"(Hide Finder)와 "⌥⌘H"(Hide Others)의
+                    // 잉크 오른쪽 끝이 둘 다 x=214이고 패널 안쪽이 x=223이다.
+                    // 그래서 이름이 길어도 바로가기는 제자리에 선다.
+                    Text {
+                        id: shortcutLabel
+
+                        visible: !menuItem.modelData.separator
+                            && (menuItem.modelData.shortcut || "").length > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: root.theme.menuPadRight
+                        text: menuItem.modelData.shortcut || ""
+                        color: menuItem.modelData.enabled
+                            ? root.theme.textPrimary : root.theme.menuDisabled
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: root.theme.fontSize
+                    }
+
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         anchors.leftMargin: root.theme.menuPadLeft
                         anchors.right: parent.right
+                        // 바로가기가 있으면 그만큼 오른쪽을 비워 준다. 없으면
+                        // (데스크톱 메뉴·앱 메뉴) 예전과 한 픽셀도 달라지지 않는다.
                         anchors.rightMargin: root.theme.menuPadRight
+                            + (shortcutLabel.visible
+                                ? shortcutLabel.width + root.theme.menuShortcutGap : 0)
                         visible: !menuItem.modelData.separator
                         text: menuItem.modelData.label
                         elide: Text.ElideRight
