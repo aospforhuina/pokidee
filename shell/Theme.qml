@@ -31,6 +31,15 @@ QtObject {
     readonly property color barSurface: "#252525"  // 메뉴바 배경
     readonly property color dockSurface: "#0f0f0f" // 독 바탕
     readonly property color dockTopEdge: "#b6b6b6" // 독 위 모서리 1px 하이라이트
+    // dockTopEdge **바깥** 1px의 어두운 선. 독 둘레를 한 바퀴 돈다 (실측:
+    // 위 (6,9,15) / 왼 (7,10,16) / 오른 (4,6,12) — 그 다음 행·열은 곧바로
+    // 배경화면이다). **퍼지는 그림자가 아니다.** 레퍼런스를 세로로 훑어도
+    // 이 1px 말고는 어두워지는 구간이 없다.
+    //
+    // 반투명 검정인 이유: 배경화면이 밝은 곳(15,26,44)에서는 (6,9,15)로,
+    // 어두운 곳(13,18,42)에서는 (7,10,16)으로 — 같은 선이 뒤에 따라 다른
+    // 값으로 찍혀 있다. 불투명 색 한 값으로는 둘 다 안 나온다.
+    readonly property color dockShadow: "#99000000"
 
     readonly property color textPrimary: "#ffffff" // 메뉴바 글자 (실측: 전부 흰색)
     readonly property color dot: "#8b8b8b"         // 실행 중 표시 점
@@ -54,7 +63,11 @@ QtObject {
     // ---- 실행 중 표시 ----
     // Mojave는 아이콘 아래 작은 점 하나다 (가로 막대가 아니다).
     readonly property int dotSize: 4
-    readonly property int dotMargin: 3 // 독 바닥에서 점 아래까지
+    // 화면 바닥에서 점 아래까지. 레퍼런스 넷이 모두 2다 (only-finder /
+    // only-note-but-safari-and-finder-is-running / back_on_safari_with_front_of_finder
+    // / not-running-anything-apps-ignore-finder — 마지막 것은 독 높이만큼
+    // 잘라낸 크롭인데 거기서도 2다). 예전 값 3은 실측이 아니었다.
+    readonly property int dotMargin: 2
 
     // ---- 호버 라벨 (앱 이름) ----
     // 실측: new-ref-11-2/hover-on-mail.png (Mail 아이콘 위에 뜬 말풍선).

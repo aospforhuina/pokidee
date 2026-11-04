@@ -108,8 +108,24 @@ Window {
         apps.launchable.length * root.theme.iconSize
         + Math.max(0, apps.launchable.length - 1) * root.theme.dockGap
 
-    width: 2 * root.theme.dockPad + launcherWidth
+    // 좌우로 2px 넓다 — 독 바깥 1px의 어두운 선(dockShadow)이 표면 밖으로는
+    // 그려지지 않아(잘린다) 그만큼을 안쪽에 둔다. 독 자체는 좌우 1px씩 들여
+    // 놓아 예전과 같은 자리에 같은 폭으로 선다.
+    width: 2 * root.theme.dockPad + launcherWidth + 2
     height: surfaceHeight
+
+    // dockTopEdge **바깥** 1px의 어두운 선. 레퍼런스는 밝은 선과 이 선을 겹쳐
+    // 그려 독을 배경화면에서 떼어 놓는다 (실측은 Theme.qml의 dockShadow).
+    // 독보다 1px 크게 잡아 그 띠를 이 선에 내준다 — 표면 폭도 그만큼 넓다(위).
+    Rectangle {
+        anchors.fill: slab
+        anchors.margins: -1
+        // 바깥 반지름 = 안쪽 + 1이어야 두 원호가 동심이다.
+        radius: root.theme.dockRadius + 1
+        color: "transparent"
+        border.width: 1
+        border.color: root.theme.dockShadow
+    }
 
     // 독 바탕. 아래 모서리는 화면 밖으로 밀어 잘리게 한다 — Mojave 독은 위 모서리만
     // 둥글고 아래는 각진 채 화면 바닥에 붙기 때문이다 (실측).
@@ -124,6 +140,8 @@ Window {
         anchors.fill: parent
         anchors.topMargin: root.labelArea
         anchors.bottomMargin: -root.theme.dockRadius
+        anchors.leftMargin: 1
+        anchors.rightMargin: 1
         radius: root.theme.dockRadius
         color: root.theme.dockSurface
         border.width: 1
@@ -141,7 +159,7 @@ Window {
             model: apps.launchable
 
             // 아이콘 한 칸. 칸 높이가 아이콘보다 dockPad만큼 길어서, 점이 아이콘
-            // 아래 여백에 놓인다 (Mojave 실측: 점은 독 바닥에서 3px 위).
+            // 아래 여백에 놓인다 (Mojave 실측: 점 아래가 화면 바닥에서 2px 위).
             delegate: Item {
                 id: icon
                 required property int index
