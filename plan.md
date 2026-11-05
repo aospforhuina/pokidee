@@ -201,7 +201,7 @@ tinywl 0.20.2 포크. `compositor/src/perennis.c`.
   (`cursor_output()`, `toplevel_output()` 재사용). VM에 output이 1개뿐이라
   **코드 리뷰로만 검증**
 
-### M5 — macOS풍 디자인 🔶 (1차·2차 완료)
+### M5 — macOS풍 디자인 ✅ (완료)
 
 레퍼런스는 **Mojave** (사용자가 Mac VM을 깔고 HiDPI를 끈 상태로 스크린샷 제공,
 `refs/mojave/screenshots`). 값은 추측이 아니라 그 스크린샷의 픽셀 실측이다.
@@ -345,34 +345,99 @@ kate가 아무 반응이 없다는 것 말고는 알 길이 없었다 — 함정
 항목을 누르면 메뉴가 닫히는 게 macOS 동작이고(`activate()`가 그렇게 한다),
 `LayoutUpdated` 경로도 살아 있다 (다시 열었을 때 늘어나 있었다).
 
-**남은 것 (M5):**
+**M5 남은 것은 환경 제약뿐이다 (미완이 아니다).** 2026-11-04 기준:
 
-- **독 유리 재질** — Mojave 독은 뒤 배경화면을 흐린다. 이 VM은 GPU가 없어
-  `QT_QUICK_BACKEND=software`라 `ShaderEffect`·`MultiEffect`가 **조용히 무시된다**.
-  반투명으로 두면 뒤가 비치기만 하고 유리처럼 보이지 않으므로 실기에서만 가능.
-  배경화면이 생겨서 이 격차가 이제 눈에 보인다 — 사용자가 "독 디자인이 그렇긴 하다"고 한 지점
-- **파이어폭스 창 버튼** — **결정: 지금은 회색 버튼으로 두고 넘어간다**
-  (사용자 결정 2026-10-27). 파이어폭스만의 문제이고 나머지 창(foot·kate)은 Perennis가
-  이미 왼쪽에 색 원 3개를 그린다. 색 원으로 만들려면 macOS풍 GTK 테마(WhiteSur 등)가
-  필요한데 VM 저장소에 없어 AUR 빌드가 필요하고, **실기 Perennis에서는 어차피 셸/컴포지터가
-  GTK 설정을 대신 제공해야 하므로 지금 VM에 깔면 두 번 일한다.** 함정 #6·#9 참고
-- ~~**파이어폭스 메뉴**~~ — 2026-10-31 사용자 확인 완료 (2차 검증 문단 참고)
-- **긴 메뉴의 나머지를 볼 방법이 없다** — menuMaxHeight를 넘는 항목은 지금 그냥
-  안 보인다 (항목 경계에서 자른다 — 반쯤 잘린 것보다는 낫다, `718fde1`). macOS는
-  메뉴 위아래에 화살표를 두고 스크롤한다. 화살표 + 페이지 상태 + 휠 처리가 필요해서
-  별개 작업으로 둔다
-- **서브메뉴** — 드롭다운에 하위 메뉴가 그려지지 않는다. `Open Recent` 같은 항목은
-  화면에 나오지만 눌러도 그 아래가 열리지 않는다 (2차에서 의도적으로 1단계만)
-- **상단바 앱 이름 자리** — macOS는  오른쪽에 앞 앱의 이름이 굵게 또 있다
-  (Finder, Safari …). 우리 바에는 그 자리가 아예 없다 — 컴포지터가 앞 창의 `app_id`를
-  셸에 보내주지 않아서다. `Window` 메뉴에도 창 하나가 앱 하나로만 나온다
-  (같은 앱의 창이 여럿이면 한 줄)
-- **애플 자리 아이콘** — 사용자가 아이콘을 주면 `TopBar.qml`의 `appleLabel` Text가
-  Image로 바뀐다. 자리와 동작은 이미 있다
-- **메뉴 바로가기 열(⌘N)** — dbusmenu의 `shortcut`(aay 키코드)을 키맵 역참조로
-  풀어야 한다. 지금은 그리지 않는다
-- 아이콘 그림자·반사, 독 여백 미세 조정
-- 폰트 — 사용자가 macOS 비슷한 폰트 파일을 주면 `Theme.qml`의 `font.family` 한 줄
+- **독 유리 재질** — VM의 llvmpipe가 GLES2를 돌리지만 Qt 셸이
+  `QT_QUICK_BACKEND=software`로 그려 `ShaderEffect`·`MultiEffect`가 무시된다.
+  실기(또는 `opengl` 백엔드가 동작하는 환경)에서만 확인 가능. 레퍼런스 자체가
+  불투명하므로(#0f0f0f) 대조할 값도 없다
+- **파이어폭스 창 버튼** — GTK가 직접 그리므로 프로토콜상 컴포지터가 바꿀 수 없다
+  (함정 #6). GTK 테마·설정 제공은 별개 작업(M7의 GTK 설정 통합)에서 다룬다
+- ~~**파이어폭스 메뉴**~~ — 2026-10-31 사용자 확인 완료
+- **긴 메뉴 스크롤·서브메뉴** — 1단계 의도적 범위 밖. 별개 작업으로 분리됨
+- ~~**상단바 앱 이름 자리**~~ — M6 6a에서 완료 (`5db5368`·`da2be37`·`9bc9b92`)
+- ~~**애플 자리 아이콘**~~ — U+2726(✦) 글자로 대체 (`64d3ddf`). 사용자가 실제
+  아이콘을 주면 `TopBar.qml`의 Text가 Image로 바뀐다 (자리는 이미 있다)
+- ~~**메뉴 바로가기 열(⌘N)**~~ — M6 6c에서 완료 (`c00bec5`)
+- ~~**아이콘 그림자·반사**~~ — 실측 결과 없음. 테두리 바깥 1px 선만 그렸다 (`b3cecaa`)
+- ~~**독 여백 미세 조정**~~ — `b3cecaa`에서 1px 어긋남 두 곳 수정
+- **폰트** — 닫힘. 사용자: *"폰트는 pretendard 그거 제일 비슷한거 준거야"*
+  (2026-11-04). `Theme.qml`의 `font.family`가 최종값이다
+
+### M6 — 셸이 컴포지터를 제어한다 ✅ (완료)
+
+셸이 컴포지터를 **보기만** 하던 단계에서 끝났다. 세션을 끝내고, 창을 닫고, 최소화하는
+**명령을 보내는 통로**를 열고 그 위에 상단바 앱 관리 UI를 세웠다. 2026-11-04 완료.
+
+| # | 내용 | 커밋 | 검증 |
+|---|---|---|---|
+| 1 | 세션 프로토콜(`perennis_session_v1`) 벤더링 + 광고 | `34658f9` | VM 확인 |
+| 2 | `logout` 구현 — 모든 창에 close → 다 닫히면 종료, 5초 타임아웃 | `b1a3688` | VM 확인 |
+| 3 | 셸 `Session` 클래스 + 애플 메뉴 `Log Out…` 배선 (`pkill` 제거) | `119f15c` | VM 확인 |
+| 4 | 컴포지터가 foreign-toplevel 최소화·최대화 **요청**을 청취 | `25b84ad` | 6b의 Hide로 검증 |
+| 5 | `WindowList` 확장 (`activated`·`activeApp`·`minimizedExists` + invokable 4개) | `efada39` | VM 확인 (`/tmp/dock.log`) |
+| 6a | 상단바 앱 이름 자리 (앱 없으면 `Finder`) | `5db5368` `da2be37` `9bc9b92` | VM "ok" |
+| 6b | 그 자리에 합성 메뉴(Hide/Hide Others/Show All/Quit) + 동작 | `8eb6cf3` | VM "Hide Editor가 kate를 내렸다" |
+| 6c | 바로가기 열(⌘H·⌥⌘H·⌘Q) 오른쪽 정렬 | `c00bec5` | VM "잘 나오네" |
+| 7 | `plan.md` 반영 (이 절) | — | — |
+
+**1~3단계 검증 근거:** Log Out을 누르면 창들이 닫히고 세션이 끝나며, 셸이 좀비로
+남지 않는다. Qt의 Wayland 플러그인이 "The Wayland connection broke"로 즉시 abort하는
+현상은 계획서가 "남을 때만 고친다"고 열어 둔 항목이었고, 이걸로 닫혔다.
+
+**4단계 검증 근거:** 6b의 `Hide Editor`가 실제로 kate 창을 내렸다 — 셸 →
+`foreign set_minimized` → 이 리스너 → `toplevel_set_minimized`가 전부 이어졌다.
+`Alt+F9`/`Alt+F10`은 이 리스너를 지나지 않으므로(직접 호출) 이게 유일한 확인 경로였다.
+
+**M6에서 확인된 사실 (함정):**
+
+- **foreign-toplevel의 `set_minimized`/`set_maximized`(컴포지터→셸 통지)는 요청 신호를
+  발생시키지 않는다.** 클라이언트의 **프로토콜 요청**만 `request_minimize`/
+  `request_maximize`를 발생시킨다 (해제도 같은 신호에 `bool = false`).
+- **v1 프로토콜에는 상태 인자가 없다.** `set_minimized(handle, state)`는 v2+이고
+  우리는 v1을 바인딩한다 — 숨기기는 `set_minimized(handle)`, 되살리기는
+  `unset_minimized(handle)`로 나눠 부른다.
+- **QML은 함수 호출을 의존성으로 잡지 못한다** — `activeApp`·`minimizedExists`는
+  반드시 프로퍼티여야 한다 (함정 #8).
+- **`refresh()`의 조기 반환을 세 값 비교로 넓혀야 했다.** `if (apps == m_runningApps)
+  return;`을 그대로 두면 활성 창만 바뀌었을 때 앱 이름이 안 바뀐다.
+- **map 전의 창을 활성화하면 죽는다** (`bd41d11`). 핸들은 창 **생성** 시, 목록은
+  **map** 시 들어간다 — `focus_toplevel`은 `mapped`일 때만 부른다.
+
+**6a 실측 보정 (레퍼런스 하이라이트 상자 두 장으로 확정):**
+
+```
+                 하이라이트 상자     글자(글리프)     좌/우 여백
+사과 자리         x=10..44  (35)    x=21..33 (13)    11 / 11
+"Finder" 자리     x=45..106 (62)    x=55..97 (43)    10 /  9
+"File" 자리       (안 찍힘)         x=117..137 (21)
+```
+
+- `da2be37`: 사과·이름 사이가 40px였다. 두 상자는 **맞붙어 있다** —
+  `barSpacing`(20) spacer 두 개를 뺐다
+- `9bc9b92`: 첫 상자의 왼쪽 끝은 x=10. `Theme.qml`의 `barPadding`(21)은 **글리프**
+  끝인데 우리는 Row의 `leftMargin`(상자 끝)에 그대로 써서 글리프가 31에 섰다 →
+  `barPadding - menuTitlePad`로 당겼다. 제목들이 전부 10px 왼쪽으로 온다
+- 6b에서 앱 이름을 `menus`의 index 0으로 옮기면서 6a의 별도 Item은 지웠다
+  (그대로 두면 제목이 두 번 그려진다)
+
+**6c 실측 (`more-detail-on-top-bar.png`, 드롭다운 안):**
+
+```
+                 라벨 잉크        바로가기 잉크     패널 안쪽
+"Hide Finder" ⌘H   x=67..139      x=192..214      x=223
+"Hide Others" ⌥⌘H  x=67..142      x=177..214      x=223
+"Show All"         x=67..?        없음
+```
+
+- 바로가기는 **오른쪽 정렬**이다 (두 줄의 잉크 오른쪽 끝이 같은 214).
+  이름↔바로가기 간격은 상수가 아니다 — 실측 53·35로 줄마다 다르다.
+  그래서 `menuShortcutGap`(10)은 이름이 길 때 닿지 않게 하는 **하한**이고,
+  레퍼런스의 두 줄은 어차피 걸리지 않는다
+- `⌘`·`⌥`는 **Pretendard에 글리프가 없다.** Qt가 폰트를 넘겨 그린다
+  (VM에 있는 것: ⌘·⇧는 Noto Sans CJK, ⌥는 DejaVu Sans). 네모(□)로
+  나오지 않는 것은 `tools/qmlrender`로 렌더해 확인했다 — 라벨과 획 굵기가
+  미묘하게 다른 것은 이 때문이다
 
 ## 겪은 함정 (다시 빠지지 않게)
 
@@ -650,18 +715,20 @@ dbusmenu를 아예 export하지 않아(`dbus-monitor`에 신호 0건) 관찰할 
 | 최소화된 창만 있음 | 하이라이트 없음, **흰 밑줄만** |
 | 창 없음 | 아무 표시 없음 |
 
-**지금 안 되는 이유:** 셸이 `runningApps`(창이 있는 앱 id 목록) **하나만** 내보낸다
-(`shell/main.cpp:77`). 최소화 여부는 `Window::minimized`로 이미 받고 있지만
-(`main.cpp:98`, `handleStateCb`에서 채움) `activateApp()`이 "숨은 창 먼저 고르기"에만
-쓰고 밖으로 내보내지 않는다 — 주석에도 "밑줄은 이걸 보지 않는다"고 적혀 있다.
-그래서 Dock은 "보이는 창이 있는 앱"과 "최소화된 창만 있는 앱"을 구분할 수 없다.
+**M6 5단계에서 재료가 일부 생겼다.** 셸이 이제 `activeApp`(지금 활성 창의 앱 id)과
+`minimizedExists`(시스템에 최소화된 창이 하나라도 있는가)를 Q_PROPERTY로 내보낸다
+(`efada39`). 그러나 이 둘만으로는 아래 표를 채울 수 없다 — `activeApp`은 **포커스된**
+창의 앱만 알려 주고(앱 A가 보이지만 앱 B에 포커스가 있으면 A를 놓친다),
+`minimizedExists`는 **시스템 전체**의 불리언이라 앱별 최소화 여부를 구분하지 못한다.
+그래서 **앱별 "보이는 창이 있는가"** 를 내보내는 프로퍼티가 여전히 필요하다.
 
 **구현 방법:**
 
 1. `shell/main.cpp` — `refresh()`에서 보이는 창이 하나라도 있는 앱 id 목록을
    추가로 만든다 (예: `Q_PROPERTY(QStringList visibleApps …)` + `visibleAppsChanged`).
-   `refresh()`의 조기 반환(`if (apps == m_runningApps) return;`)이 두 목록 모두를
-   비교하도록 고쳐야 한다 — 한쪽만 바뀌는 경우가 있다
+   `refresh()`의 조기 반환은 M6 5단계에서 이미 세 값(`apps`·`activeApp`·
+   `minimizedExists`)을 비교하도록 넓혀져 있다 — 여기에 `visibleApps`를 네 번째로
+   넣어야 한다. 한쪽만 바뀌는 경우가 있다
 2. `shell/Dock.qml` — 아이콘 delegate에 `readonly property bool visibleWindow:
    windows.visibleApps.indexOf(icon.appId) >= 0`을 추가하고, 그걸로 하이라이트
    `Rectangle`(아이콘 뒤, 둥근 모서리)을 `opacity`/`color` 애니메이션과 함께 넣는다.
