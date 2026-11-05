@@ -1,9 +1,11 @@
 #include <assert.h>
+#include <drm_fourcc.h>
 #include <getopt.h>
 #include <linux/input-event-codes.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -34,6 +36,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "appmenu-server-protocol.h"
+#include "loading-star.h"
 #include "perennis-appmenu-server-protocol.h"
 #include "perennis-session-server-protocol.h"
 
@@ -56,6 +59,15 @@ struct perennis_server {
 	 * They are siblings created bottom-up, so scene order — and therefore
 	 * rendering order — follows the protocol's layer order. */
 	struct wlr_scene_tree *layer_trees[4];
+	/* 부팅 로딩화면. layer_trees[OVERLAY] 뒤에 만들어져 셸·창을 전부 덮고,
+	 * 셸의 배경화면이 매핑되는 순간 꺼진다. 셸은 자기 자신이 뜨기 전의 검은
+	 * 구간을 칠할 수 없어서 이 일은 컴포지터가 직접 한다. */
+	struct wlr_scene_tree *loading_tree;
+	/* ✦ 픽셀을 담은 버퍼. 출력마다 wlr_scene_buffer가 이걸 가리킨다.
+	 * 만들지 못하면 NULL이고, 그때는 검정 배경만 뜬다. */
+	struct wlr_buffer *loading_star_buffer;
+	bool loading_visible;
+	struct wl_event_source *loading_timeout;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
@@ -134,7 +146,13 @@ struct perennis_output {
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
+	/* 로딩화면에서 이 출력 몫의 검정 배경과 ✦. loading_tree 아래에 산다. */
+	struct wlr_scene_rect *loading_bg;
+	struct wlr_scene_buffer *loading_star;
 };
+
+/* output_request_state가 output_frame보다 먼저 정의돼 있어서 미리 알린다. */
+static void loading_output_update(struct perennis_output *output);
 
 struct perennis_toplevel {
 	struct wl_list link;
@@ -1099,10 +1117,20 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 	struct perennis_output *output = wl_container_of(listener, output, request_state);
 	const struct wlr_output_event_request_state *event = data;
 	wlr_output_commit_state(output->wlr_output, event->state);
+	/* 모드가 바뀌었으면 로딩 배경도 새 크기에 맞춘다. */
+	loading_output_update(output);
 }
 
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct perennis_output *output = wl_container_of(listener, output, destroy);
+
+	/* 이 출력 몫의 로딩 노드는 우리가 만든 것이라 직접 치운다. */
+	if (output->loading_bg != NULL) {
+		wlr_scene_node_destroy(&output->loading_bg->node);
+	}
+	if (output->loading_star != NULL) {
+		wlr_scene_node_destroy(&output->loading_star->node);
+	}
 
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
@@ -1128,6 +1156,87 @@ static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
 	wlr_log(WLR_ERROR, "PERENNIS_OUTPUT_MODE=%s: no such mode on %s",
 		wanted, output->name);
 	return NULL;
+}
+
+/* 부팅 로딩화면의 배경. 검정 하나만 쓰므로 알파는 1.0. */
+static const float loading_bg_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+
+/* ✦ 픽셀을 담은 버퍼를 만든다. wlroots에는 글자 렌더가 없어서 미리 구운
+ * loading-star.h의 raw BGRA를 그대로 복사한다. 실패하면 NULL — 호출부는
+ * 검정 배경만 남기고 별 없이 진행한다. */
+static struct wlr_buffer *loading_star_buffer_create(struct perennis_server *server) {
+	uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
+	struct wlr_drm_format format = {
+		.format = DRM_FORMAT_ARGB8888,
+		.len = 1,
+		.capacity = 0,
+		.modifiers = &modifier,
+	};
+	struct wlr_buffer *buffer = wlr_allocator_create_buffer(server->allocator,
+		loading_star_WIDTH, loading_star_HEIGHT, &format);
+	if (buffer == NULL) {
+		wlr_log(WLR_ERROR, "loading: 별 버퍼를 만들지 못했다");
+		return NULL;
+	}
+
+	void *data;
+	uint32_t fmt;
+	size_t stride;
+	if (!wlr_buffer_begin_data_ptr_access(buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &fmt, &stride)) {
+		wlr_log(WLR_ERROR, "loading: 별 버퍼에 쓰지 못했다");
+		wlr_buffer_drop(buffer);
+		return NULL;
+	}
+	for (int y = 0; y < loading_star_HEIGHT; y++) {
+		memcpy((char *)data + (size_t)y * stride,
+			loading_star_PIXELS + (size_t)y * loading_star_WIDTH * 4,
+			loading_star_WIDTH * 4);
+	}
+	wlr_buffer_end_data_ptr_access(buffer);
+	/* 프로세스가 끝날 때까지 붙잡고 쓴다. 그래서 여기서 drop하지 않는다. */
+	return buffer;
+}
+
+/* 출력 하나의 로딩 배경과 ✦를 출력 크기에 맞춘다. 출력 모드가 바뀌면 다시 부른다. */
+static void loading_output_update(struct perennis_output *output) {
+	if (output->loading_bg == NULL) {
+		return;
+	}
+	struct wlr_box box;
+	wlr_output_layout_get_box(output->server->output_layout,
+		output->wlr_output, &box);
+	wlr_scene_rect_set_size(output->loading_bg, box.width, box.height);
+	wlr_scene_node_set_position(&output->loading_bg->node, box.x, box.y);
+	if (output->loading_star != NULL) {
+		wlr_scene_node_set_position(&output->loading_star->node,
+			box.x + (box.width - loading_star_WIDTH) / 2,
+			box.y + (box.height - loading_star_HEIGHT) / 2);
+	}
+}
+
+/* 로딩화면을 걷는다. 셸의 배경화면이 매핑됐거나, 안전 시간이 지났을 때. */
+static void loading_screen_hide(struct perennis_server *server) {
+	if (!server->loading_visible) {
+		return;
+	}
+	server->loading_visible = false;
+	if (server->loading_tree != NULL) {
+		wlr_scene_node_set_enabled(&server->loading_tree->node, false);
+	}
+	if (server->loading_timeout != NULL) {
+		/* 0은 타이머를 끄라는 뜻이다. 소스는 종료 때 한 번만 없앤다 —
+		 * 콜백 안에서 wl_event_source_remove를 부르면 위험하다. */
+		wl_event_source_timer_update(server->loading_timeout, 0);
+	}
+}
+
+/* 3초 안에 배경화면이 안 뜨면 로딩화면을 걷는다 — 검은 화면에 갇히는 것보다 낫다. */
+static int loading_timeout_fire(void *data) {
+	struct perennis_server *server = data;
+	wlr_log(WLR_INFO, "loading: 배경화면이 3초 안에 뜨지 않아 걷는다");
+	loading_screen_hide(server);
+	return 0;
 }
 
 static void server_new_output(struct wl_listener *listener, void *data) {
@@ -1196,6 +1305,16 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		wlr_output);
 	struct wlr_scene_output *scene_output = wlr_scene_output_create(server->scene, wlr_output);
 	wlr_scene_output_layout_add_output(server->scene_layout, l_output, scene_output);
+
+	/* 로딩화면: 출력마다 검정 배경과 가운데 ✦. 셸의 배경화면이 매핑되면
+	 * loading_tree가 통째로 꺼지므로, 여기서는 만들기만 한다. */
+	output->loading_bg = wlr_scene_rect_create(server->loading_tree, 0, 0,
+		loading_bg_color);
+	if (server->loading_star_buffer != NULL) {
+		output->loading_star = wlr_scene_buffer_create(server->loading_tree,
+			server->loading_star_buffer);
+	}
+	loading_output_update(output);
 }
 
 static void xdg_toplevel_map(struct wl_listener *listener, void *data) {
@@ -2041,6 +2160,14 @@ static void layer_surface_handle_map(
 		struct wl_listener *listener, void *data) {
 	struct perennis_layer_surface *layer_surface =
 		wl_container_of(listener, layer_surface, map);
+
+	/* 셸의 배경화면이 BACKGROUND 레이어에 매핑됐다. 이 순간부터 화면을 셸이
+	 * 덮으므로 로딩화면을 걷는다 — 겹쳐 둘 이유가 없다. */
+	if (layer_surface->layer_surface->current.layer ==
+			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+		loading_screen_hide(layer_surface->server);
+	}
+
 	/* An exclusive layer surface (e.g. a launcher) grabs the keyboard. */
 	if (layer_surface->layer_surface->current.keyboard_interactive ==
 			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
@@ -2546,6 +2673,18 @@ int main(int argc, char *argv[]) {
 	server.layer_trees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] =
 		wlr_scene_tree_create(&server.scene->tree);
 
+	/* 로딩화면은 OVERLAY보다 위에 그려져야 셸이 떠도 가려지지 않는다.
+	 * 그래서 OVERLAY 뒤에 전용 트리를 만든다. backend_start 뒤에 출력이
+	 * 생기므로 그보다 먼저 준비돼 있어야 한다. */
+	server.loading_tree = wlr_scene_tree_create(&server.scene->tree);
+	server.loading_visible = true;
+	server.loading_star_buffer = loading_star_buffer_create(&server);
+	server.loading_timeout = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display), loading_timeout_fire,
+		&server);
+	/* 배경화면이 안 뜨는 경우에도 검은 화면에 갇히지 않도록 3초 뒤 걷는다. */
+	wl_event_source_timer_update(server.loading_timeout, 3000);
+
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
 	 * https://drewdevault.com/2018/07/29/Wayland-shells.html.
@@ -2687,6 +2826,12 @@ int main(int argc, char *argv[]) {
 	 * are gone; nothing may tick again. */
 	wl_event_source_remove(server.anim_timer);
 	wl_event_source_remove(server.logout_timer);
+	if (server.loading_timeout != NULL) {
+		wl_event_source_remove(server.loading_timeout);
+	}
+	if (server.loading_star_buffer != NULL) {
+		wlr_buffer_drop(server.loading_star_buffer);
+	}
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
 	wl_list_remove(&server.new_xdg_popup.link);
