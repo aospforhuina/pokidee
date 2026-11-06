@@ -1616,10 +1616,11 @@ static struct wlr_scene_buffer *find_surface_buffer(struct wlr_scene_tree *tree,
 	return NULL;
 }
 
-/* Round the window's two **bottom** corners. The top ones stay square: the
- * titlebar is a full-width bar across the top, so rounding it leaves a notch
- * beside the close button with the desktop showing through. Maximized windows
- * keep all four square — they touch the screen edges. */
+/* Round the window's bottom corners, and the top corners of our own titlebar.
+ * The client surface's top corners stay square: apps that draw their own
+ * controls there (Firefox) get a gap beside those buttons otherwise. The bar is
+ * ours, so its curve is fine. Maximized windows keep all four square — they
+ * touch the screen edges. */
 static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	int radius = toplevel->maximized ? 0 : WINDOW_RADIUS;
 	if (toplevel->surface_buffer == NULL) {
@@ -1635,6 +1636,8 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	}
 	wlr_scene_buffer_set_corner_radii(toplevel->surface_buffer,
 		(struct fx_corner_radii){.bottom_left = radius, .bottom_right = radius});
+	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
+		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
 	toplevel->corner_radius = radius;
 }
 
