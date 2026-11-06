@@ -264,7 +264,13 @@ struct perennis_appmenu {
 #define TITLEBAR_H 22
 #define TITLEBAR_BTN 12
 #define TITLEBAR_BTN_GAP 8
-#define TITLEBAR_BTN_MARGIN 10
+/* macOS 트래픽 라이트는 창 가장자리에서 왼쪽 9·위 6에 놓인다
+ * (new-ref-11-2/only-finder.png 실측: 창 테두리 x=574 → 빨강 583,
+ * 창 위 y=158 → 버튼 위 164). 우리 창에는 1px 테두리가 없으므로 같은
+ * 값이 곧 눈에 보이는 가장자리로부터의 거리다. 높이는 22라 위 6·아래 4로
+ * 살짝 치우치는데, 레퍼런스도 테두리를 빼고 세면 5/5라 이 1px은 테두리 몫이다. */
+#define TITLEBAR_BTN_TOP 6
+#define TITLEBAR_BTN_MARGIN 9
 
 /* 창 모서리 반경. 레퍼런스(new-ref-11-2/only-finder.png, 1920x1080 1x)의
  * Finder 창 왼쪽 위 모서리를 행마다 스캔해 얻은 값이다: 왼쪽 끝에서 안쪽으로
@@ -2173,7 +2179,7 @@ static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
 		struct wlr_scene_rect *button = wlr_scene_rect_create(toplevel->titlebar,
 			TITLEBAR_BTN, TITLEBAR_BTN, titlebar_button_colors[i]);
 		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
-			(TITLEBAR_H - TITLEBAR_BTN) / 2);
+			TITLEBAR_BTN_TOP);
 	}
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, false);
 }
