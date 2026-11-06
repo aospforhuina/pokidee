@@ -187,6 +187,14 @@ struct perennis_toplevel {
 	struct wlr_scene_tree *titlebar;
 	struct wlr_scene_rect *titlebar_bar;
 	int titlebar_height; /* 0 when the client draws its own decorations */
+	/* The node holding the client's pixels, once it has committed a buffer.
+	 * Rounded corners are a property of the buffer itself, so this is where
+	 * they go. It lives as long as the surface tree, which lives as long as
+	 * the toplevel, so caching it is safe. */
+	struct wlr_scene_buffer *surface_buffer;
+	/* The radius currently applied to the nodes above. 0 is also the default
+	 * for a fresh scene node, so a zeroed struct means "nothing to do yet". */
+	int corner_radius;
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
@@ -257,6 +265,12 @@ struct perennis_appmenu {
 #define TITLEBAR_BTN 12
 #define TITLEBAR_BTN_GAP 8
 #define TITLEBAR_BTN_MARGIN 10
+
+/* 창 모서리 반경. 레퍼런스(new-ref-11-2/only-finder.png, 1920x1080 1x)의
+ * Finder 창 왼쪽 위 모서리를 행마다 스캔해 얻은 값이다: 왼쪽 끝에서 안쪽으로
+ * 0·2·1·1·0px 들어간 곡선. 트래픽 라이트 지름이 12px로 우리 TITLEBAR_BTN과
+ * 같아서 이 이미지는 1x가 맞고, 곡선은 r≈6에 맞는다. */
+#define WINDOW_RADIUS 6
 
 /* One xdg-decoration object, i.e. one client's answer to "who draws the title
  * bar?". We keep our own struct only to own the listeners. */
@@ -1571,6 +1585,54 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	session_logout_check(toplevel->server);
 }
 
+/* The scene buffer node holding `surface`'s pixels, anywhere under `tree`.
+ * A plain child scan is not enough: wlr_scene_surface_create() nests the node in
+ * a subsurface tree. */
+static struct wlr_scene_buffer *find_surface_buffer(struct wlr_scene_tree *tree,
+		struct wlr_surface *surface) {
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &tree->children, link) {
+		if (node->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+			struct wlr_scene_surface *scene_surface =
+				wlr_scene_surface_try_from_buffer(buffer);
+			if (scene_surface != NULL && scene_surface->surface == surface) {
+				return buffer;
+			}
+		} else if (node->type == WLR_SCENE_NODE_TREE) {
+			struct wlr_scene_buffer *found = find_surface_buffer(
+				wlr_scene_tree_from_node(node), surface);
+			if (found != NULL) {
+				return found;
+			}
+		}
+	}
+	return NULL;
+}
+
+/* Round the window's corners, or keep them square while maximized: a maximized
+ * window touches the screen edges, so a rounded corner would show the desktop
+ * through it. Only the titlebar's top corners are rounded — its bottom edge sits
+ * on the client surface, and rounding there would bite a notch out of the bar. */
+static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
+	int radius = toplevel->maximized ? 0 : WINDOW_RADIUS;
+	if (toplevel->surface_buffer == NULL) {
+		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
+			toplevel->xdg_toplevel->base->surface);
+	}
+	/* No buffer yet (before the client's first commit), or nothing changed.
+	 * The check matters: this runs on every commit, and re-setting the radius
+	 * would damage the whole window every frame. */
+	if (toplevel->surface_buffer == NULL ||
+			toplevel->corner_radius == radius) {
+		return;
+	}
+	wlr_scene_buffer_set_corner_radius(toplevel->surface_buffer, radius);
+	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
+		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
+	toplevel->corner_radius = radius;
+}
+
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	/* Called when a new surface state is committed. */
 	struct perennis_toplevel *toplevel = wl_container_of(listener, toplevel, commit);
@@ -1595,6 +1657,8 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 	if (decoration != NULL) {
 		decoration_apply_mode(decoration);
 	}
+
+	toplevel_apply_corners(toplevel);
 }
 
 static void xdg_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -1854,6 +1918,8 @@ static void toplevel_set_maximized(struct perennis_toplevel *toplevel,
 	}
 
 	toplevel->maximized = maximized;
+	/* Square the corners when maximized, round them again when restored. */
+	toplevel_apply_corners(toplevel);
 	/* Tells the client, and schedules the configure the protocol requires. */
 	wlr_xdg_toplevel_set_maximized(xdg_toplevel, maximized);
 	if (toplevel->handle != NULL) {
