@@ -24,7 +24,11 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
-#include <wlr/types/wlr_scene.h>
+/* scenefx가 scene API를 대체한다. 헤더가 wlroots와 같은 include guard를 쓰므로
+ * 둘 다 넣으면 먼저 읽힌 쪽만 살아남는다 — 그래서 wlr/types/wlr_scene.h 대신
+ * 이걸 하나만 넣는다. 반경·블러·그림자가 여기에만 있다. */
+#include <scenefx/render/fx_renderer/fx_renderer.h>
+#include <scenefx/types/wlr_scene.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -2772,11 +2776,9 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	/* Autocreates a renderer, either Pixman, GLES2 or Vulkan for us. The user
-	 * can also specify a renderer using the WLR_RENDERER env var.
-	 * The renderer is responsible for defining the various pixel formats it
-	 * supports for shared memory, this configures that for clients. */
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	/* scenefx의 렌더러를 쓴다 — scene API가 반경·블러를 그리려면 이 렌더러가
+	 * 필요하다. WLR_RENDERER 등으로 렌더러를 고르던 동작은 없어진다. */
+	server.renderer = fx_renderer_create(server.backend);
 	if (server.renderer == NULL) {
 		wlr_log(WLR_ERROR, "failed to create wlr_renderer");
 		return 1;

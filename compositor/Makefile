@@ -1,6 +1,9 @@
 PKG_CONFIG?=pkg-config
 
-PKGS="wlroots-0.20" wayland-server xkbcommon
+# scenefx가 wlroots의 scene API를 통째로 대체한다 — 48개 심볼이 두 라이브러리에
+# 모두 있어서 **링크 순서가 우선순위다.** scenefx를 앞에 둬야 scene 호출이
+# scenefx 것으로 붙는다(반경·블러·그림자는 scenefx에만 있다).
+PKGS=scenefx-0.5 "wlroots-0.20" wayland-server xkbcommon
 CFLAGS_PKG_CONFIG!=$(PKG_CONFIG) --cflags $(PKGS)
 CFLAGS+=$(CFLAGS_PKG_CONFIG)
 LIBS!=$(PKG_CONFIG) --libs $(PKGS)
