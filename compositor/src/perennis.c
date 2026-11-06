@@ -288,11 +288,13 @@ struct perennis_decoration {
 };
 
 static const float titlebar_color[4] = {0.11f, 0.11f, 0.13f, 1.0f};
-/* Traffic lights, left to right: close, minimize, maximize. */
+/* Traffic lights, left to right: close, minimize, maximize. Values are the
+ * reference's pixel colors (new-ref-11-2/only-finder.png: 252,80,82 / 254,198,50
+ * / 56,215,68) divided by 255. */
 static const float titlebar_button_colors[3][4] = {
-	{1.00f, 0.37f, 0.34f, 1.0f},
-	{1.00f, 0.74f, 0.18f, 1.0f},
-	{0.16f, 0.78f, 0.25f, 1.0f},
+	{0.988f, 0.314f, 0.322f, 1.0f},
+	{0.996f, 0.776f, 0.196f, 1.0f},
+	{0.220f, 0.843f, 0.267f, 1.0f},
 };
 
 static int titlebar_button_x(int index) {
@@ -2180,6 +2182,9 @@ static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
 	for (int i = 0; i < 3; i++) {
 		struct wlr_scene_rect *button = wlr_scene_rect_create(toplevel->titlebar,
 			TITLEBAR_BTN, TITLEBAR_BTN, titlebar_button_colors[i]);
+		/* 지름의 절반을 반경으로 주면 원이 된다 (scenefx가 안티에일리어싱까지
+		 * 해준다). 정사각형 rect를 그대로 두면 macOS 트래픽 라이트와 달라진다. */
+		wlr_scene_rect_set_corner_radius(button, TITLEBAR_BTN / 2);
 		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
 			TITLEBAR_BTN_TOP);
 	}
