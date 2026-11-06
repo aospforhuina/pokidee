@@ -71,6 +71,8 @@ struct perennis_server {
 	/* 셸의 배경화면이 이미 매핑됐는가. 최소 표시 시간이 다 되면 걷는다. */
 	bool loading_bg_mapped;
 	struct wl_event_source *loading_timeout;
+	/* 진행 바를 채우는 타이머. 로딩화면이 걷히면 멈춘다. */
+	struct wl_event_source *loading_anim;
 	/* 로딩화면이 실제로 몇 ms 보였는지 재기 위한 시작 시각. */
 	struct timespec loading_start;
 
@@ -154,6 +156,9 @@ struct perennis_output {
 	/* 로딩화면에서 이 출력 몫의 검정 배경과 ✦. loading_tree 아래에 산다. */
 	struct wlr_scene_rect *loading_bg;
 	struct wlr_scene_buffer *loading_star;
+	/* ✦ 아래의 진행 바. 트랙은 고정이고 fill의 폭만 자란다. */
+	struct wlr_scene_rect *loading_bar_track;
+	struct wlr_scene_rect *loading_bar_fill;
 };
 
 /* output_request_state가 output_frame보다 먼저 정의돼 있어서 미리 알린다. */
@@ -1136,6 +1141,12 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	if (output->loading_star != NULL) {
 		wlr_scene_node_destroy(&output->loading_star->node);
 	}
+	if (output->loading_bar_track != NULL) {
+		wlr_scene_node_destroy(&output->loading_bar_track->node);
+	}
+	if (output->loading_bar_fill != NULL) {
+		wlr_scene_node_destroy(&output->loading_bar_fill->node);
+	}
 
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
@@ -1171,6 +1182,16 @@ static const float loading_bg_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 #define LOADING_MIN_MS 2000
 /* 배경화면이 끝내 안 뜨는 경우의 안전장치. 검은 화면에 갇히는 것보다 낫다. */
 #define LOADING_SAFETY_MS 3000
+
+/* ✦ 아래 진행 바. 레퍼런스(macOS Mojave 부팅화면, 1920x1080) 실측값이다:
+ * 전체 폭 234px, 높이 6px, 화면 중앙에서 178px 아래, 가로는 가운데 정렬.
+ * 왼쪽부터 채워지고 나머지는 어두운 트랙으로 남는다. 색은 나머지 코드와
+ * 같은 방식으로 sRGB 값을 0~1로 옮겼다 (38/255, 213/255). */
+#define LOADING_BAR_W 234
+#define LOADING_BAR_H 6
+#define LOADING_BAR_TOP 178
+static const float loading_bar_track_color[4] = {0.149f, 0.149f, 0.149f, 1.0f};
+static const float loading_bar_fill_color[4] = {0.835f, 0.835f, 0.835f, 1.0f};
 
 /* ✦ 픽셀을 CPU 메모리째 감싼 버퍼. gbm 할당자로 만들면 이 VM(virtio-gpu)에서
  * begin_data_ptr_access가 실패해 픽셀을 넣을 수 없다. 픽셀은 정적이므로
@@ -1216,7 +1237,8 @@ static struct wlr_buffer *loading_star_buffer_create(void) {
 	return &buffer->base;
 }
 
-/* 출력 하나의 로딩 배경과 ✦를 출력 크기에 맞춘다. 출력 모드가 바뀌면 다시 부른다. */
+/* 출력 하나의 로딩 배경·✦·진행 바를 출력 크기에 맞춘다. 출력 모드가 바뀌면
+ * 다시 부른다. */
 static void loading_output_update(struct perennis_output *output) {
 	if (output->loading_bg == NULL) {
 		return;
@@ -1230,6 +1252,18 @@ static void loading_output_update(struct perennis_output *output) {
 		wlr_scene_node_set_position(&output->loading_star->node,
 			box.x + (box.width - loading_star_WIDTH) / 2,
 			box.y + (box.height - loading_star_HEIGHT) / 2);
+	}
+	/* 진행 바는 ✦가 아니라 화면 중앙을 기준으로 놓는다 — 그래야 ✦ 크기를
+	 * 나중에 바꿔도 레퍼런스에서 잰 위치가 흔들리지 않는다. */
+	int bar_x = box.x + (box.width - LOADING_BAR_W) / 2;
+	int bar_y = box.y + box.height / 2 + LOADING_BAR_TOP;
+	if (output->loading_bar_track != NULL) {
+		wlr_scene_node_set_position(&output->loading_bar_track->node,
+			bar_x, bar_y);
+	}
+	if (output->loading_bar_fill != NULL) {
+		wlr_scene_node_set_position(&output->loading_bar_fill->node,
+			bar_x, bar_y);
 	}
 }
 
@@ -1256,6 +1290,31 @@ static void loading_screen_hide(struct perennis_server *server) {
 		 * 콜백 안에서 wl_event_source_remove를 부르면 위험하다. */
 		wl_event_source_timer_update(server->loading_timeout, 0);
 	}
+	if (server->loading_anim != NULL) {
+		wl_event_source_timer_update(server->loading_anim, 0);
+	}
+}
+
+/* 진행 바를 채운다. 부팅 진행률을 알 방법이 없어서 최소 표시 시간에 맞춰
+ * 0에서 100%까지 간다 — macOS의 이 바도 실제 진행률이 아니라 "하고 있다"는
+ * 표시다. 창 애니메이션과 마찬가지로 프레임 수가 아니라 시간의 함수다. */
+static int loading_anim_tick(void *data) {
+	struct perennis_server *server = data;
+	double t = (double)loading_elapsed_ms(server) / LOADING_MIN_MS;
+	if (t > 1.0) {
+		t = 1.0;
+	}
+	int width = (int)(LOADING_BAR_W * t);
+	struct perennis_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->loading_bar_fill != NULL) {
+			wlr_scene_rect_set_size(output->loading_bar_fill, width,
+				LOADING_BAR_H);
+		}
+	}
+	wl_event_source_timer_update(server->loading_anim,
+		t < 1.0 ? ANIM_TICK_MS : 0);
+	return 0;
 }
 
 /* 셸의 배경화면이 떴다. 그래도 최소 표시 시간은 채우고 걷는다 — 두 경우가
@@ -1358,6 +1417,11 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		output->loading_star = wlr_scene_buffer_create(server->loading_tree,
 			server->loading_star_buffer);
 	}
+	/* fill은 0폭으로 시작한다. 첫 anim_tick이 폭을 정한다. */
+	output->loading_bar_track = wlr_scene_rect_create(server->loading_tree,
+		LOADING_BAR_W, LOADING_BAR_H, loading_bar_track_color);
+	output->loading_bar_fill = wlr_scene_rect_create(server->loading_tree,
+		0, LOADING_BAR_H, loading_bar_fill_color);
 	loading_output_update(output);
 }
 
@@ -2727,8 +2791,12 @@ int main(int argc, char *argv[]) {
 	server.loading_timeout = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display), loading_timeout_fire,
 		&server);
+	server.loading_anim = wl_event_loop_add_timer(
+		wl_display_get_event_loop(server.wl_display), loading_anim_tick,
+		&server);
 	/* 배경화면이 안 뜨는 경우에도 검은 화면에 갇히지 않도록 안전 시간을 건다. */
 	wl_event_source_timer_update(server.loading_timeout, LOADING_SAFETY_MS);
+	wl_event_source_timer_update(server.loading_anim, ANIM_TICK_MS);
 
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
@@ -2873,6 +2941,9 @@ int main(int argc, char *argv[]) {
 	wl_event_source_remove(server.logout_timer);
 	if (server.loading_timeout != NULL) {
 		wl_event_source_remove(server.loading_timeout);
+	}
+	if (server.loading_anim != NULL) {
+		wl_event_source_remove(server.loading_anim);
 	}
 	if (server.loading_star_buffer != NULL) {
 		wlr_buffer_drop(server.loading_star_buffer);
