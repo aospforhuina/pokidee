@@ -68,6 +68,8 @@ struct perennis_server {
 	 * 만들지 못하면 NULL이고, 그때는 검정 배경만 뜬다. */
 	struct wlr_buffer *loading_star_buffer;
 	bool loading_visible;
+	/* 셸의 배경화면이 이미 매핑됐는가. 최소 표시 시간이 다 되면 걷는다. */
+	bool loading_bg_mapped;
 	struct wl_event_source *loading_timeout;
 	/* 로딩화면이 실제로 몇 ms 보였는지 재기 위한 시작 시각. */
 	struct timespec loading_start;
@@ -1164,6 +1166,12 @@ static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
 /* 부팅 로딩화면의 배경. 검정 하나만 쓰므로 알파는 1.0. */
 static const float loading_bg_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 
+/* 배경화면이 뜨더라도 최소 이만큼은 보여준다. 셸은 컴포지터 시작 0.2초쯤
+ * 뒤에 배경을 매핑하는데, 그대로 걷으면 ✦가 한 프레임도 안 남는다. */
+#define LOADING_MIN_MS 2000
+/* 배경화면이 끝내 안 뜨는 경우의 안전장치. 검은 화면에 갇히는 것보다 낫다. */
+#define LOADING_SAFETY_MS 3000
+
 /* ✦ 픽셀을 CPU 메모리째 감싼 버퍼. gbm 할당자로 만들면 이 VM(virtio-gpu)에서
  * begin_data_ptr_access가 실패해 픽셀을 넣을 수 없다. 픽셀은 정적이므로
  * loading-star.h의 배열을 그대로 가리키기만 하면 된다 — 렌더러가 이 버퍼를
@@ -1225,7 +1233,15 @@ static void loading_output_update(struct perennis_output *output) {
 	}
 }
 
-/* 로딩화면을 걷는다. 셸의 배경화면이 매핑됐거나, 안전 시간이 지났을 때. */
+/* 로딩화면이 뜬 뒤 흐른 시간. */
+static long loading_elapsed_ms(struct perennis_server *server) {
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - server->loading_start.tv_sec) * 1000 +
+		(now.tv_nsec - server->loading_start.tv_nsec) / 1000000;
+}
+
+/* 로딩화면을 걷는다. 최소 표시 시간이 지났거나, 안전 시간이 지났을 때. */
 static void loading_screen_hide(struct perennis_server *server) {
 	if (!server->loading_visible) {
 		return;
@@ -1234,11 +1250,7 @@ static void loading_screen_hide(struct perennis_server *server) {
 	if (server->loading_tree != NULL) {
 		wlr_scene_node_set_enabled(&server->loading_tree->node, false);
 	}
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	long shown_ms = (now.tv_sec - server->loading_start.tv_sec) * 1000 +
-		(now.tv_nsec - server->loading_start.tv_nsec) / 1000000;
-	wlr_log(WLR_INFO, "loading: %ldms 만에 걷었다", shown_ms);
+	wlr_log(WLR_INFO, "loading: %ldms 만에 걷었다", loading_elapsed_ms(server));
 	if (server->loading_timeout != NULL) {
 		/* 0은 타이머를 끄라는 뜻이다. 소스는 종료 때 한 번만 없앤다 —
 		 * 콜백 안에서 wl_event_source_remove를 부르면 위험하다. */
@@ -1246,10 +1258,27 @@ static void loading_screen_hide(struct perennis_server *server) {
 	}
 }
 
-/* 3초 안에 배경화면이 안 뜨면 로딩화면을 걷는다 — 검은 화면에 갇히는 것보다 낫다. */
+/* 셸의 배경화면이 떴다. 그래도 최소 표시 시간은 채우고 걷는다 — 두 경우가
+ * 같은 타이머를 쓰므로, 다 되기 전이면 남은 시간으로 다시 건다. */
+static void loading_background_mapped(struct perennis_server *server) {
+	if (!server->loading_visible) {
+		return;
+	}
+	long elapsed = loading_elapsed_ms(server);
+	if (elapsed >= LOADING_MIN_MS) {
+		loading_screen_hide(server);
+		return;
+	}
+	server->loading_bg_mapped = true;
+	wl_event_source_timer_update(server->loading_timeout,
+		LOADING_MIN_MS - elapsed);
+}
+
 static int loading_timeout_fire(void *data) {
 	struct perennis_server *server = data;
-	wlr_log(WLR_INFO, "loading: 배경화면이 3초 안에 뜨지 않아 걷는다");
+	if (!server->loading_bg_mapped) {
+		wlr_log(WLR_INFO, "loading: 배경화면이 안 떠서 안전 시간에 걷는다");
+	}
 	loading_screen_hide(server);
 	return 0;
 }
@@ -2177,10 +2206,10 @@ static void layer_surface_handle_map(
 		wl_container_of(listener, layer_surface, map);
 
 	/* 셸의 배경화면이 BACKGROUND 레이어에 매핑됐다. 이 순간부터 화면을 셸이
-	 * 덮으므로 로딩화면을 걷는다 — 겹쳐 둘 이유가 없다. */
+	 * 덮으므로 겹쳐 둘 이유가 없다 — 다만 최소 표시 시간은 채운다. */
 	if (layer_surface->layer_surface->current.layer ==
 			ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
-		loading_screen_hide(layer_surface->server);
+		loading_background_mapped(layer_surface->server);
 	}
 
 	/* An exclusive layer surface (e.g. a launcher) grabs the keyboard. */
@@ -2698,8 +2727,8 @@ int main(int argc, char *argv[]) {
 	server.loading_timeout = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display), loading_timeout_fire,
 		&server);
-	/* 배경화면이 안 뜨는 경우에도 검은 화면에 갇히지 않도록 3초 뒤 걷는다. */
-	wl_event_source_timer_update(server.loading_timeout, 3000);
+	/* 배경화면이 안 뜨는 경우에도 검은 화면에 갇히지 않도록 안전 시간을 건다. */
+	wl_event_source_timer_update(server.loading_timeout, LOADING_SAFETY_MS);
 
 	/* Set up xdg-shell version 3. The xdg-shell is a Wayland protocol which is
 	 * used for application windows. For more detail on shells, refer to
