@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_cursor.h>
@@ -68,6 +69,8 @@ struct perennis_server {
 	struct wlr_buffer *loading_star_buffer;
 	bool loading_visible;
 	struct wl_event_source *loading_timeout;
+	/* 로딩화면이 실제로 몇 ms 보였는지 재기 위한 시작 시각. */
+	struct timespec loading_start;
 
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
@@ -1161,41 +1164,48 @@ static struct wlr_output_mode *output_mode_from_env(struct wlr_output *output) {
 /* 부팅 로딩화면의 배경. 검정 하나만 쓰므로 알파는 1.0. */
 static const float loading_bg_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 
-/* ✦ 픽셀을 담은 버퍼를 만든다. wlroots에는 글자 렌더가 없어서 미리 구운
- * loading-star.h의 raw BGRA를 그대로 복사한다. 실패하면 NULL — 호출부는
- * 검정 배경만 남기고 별 없이 진행한다. */
-static struct wlr_buffer *loading_star_buffer_create(struct perennis_server *server) {
-	uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
-	struct wlr_drm_format format = {
-		.format = DRM_FORMAT_ARGB8888,
-		.len = 1,
-		.capacity = 0,
-		.modifiers = &modifier,
-	};
-	struct wlr_buffer *buffer = wlr_allocator_create_buffer(server->allocator,
-		loading_star_WIDTH, loading_star_HEIGHT, &format);
+/* ✦ 픽셀을 CPU 메모리째 감싼 버퍼. gbm 할당자로 만들면 이 VM(virtio-gpu)에서
+ * begin_data_ptr_access가 실패해 픽셀을 넣을 수 없다. 픽셀은 정적이므로
+ * loading-star.h의 배열을 그대로 가리키기만 하면 된다 — 렌더러가 이 버퍼를
+ * 텍스처로 올릴 때 같은 통로(data ptr)로 읽어간다. */
+struct loading_star_buffer {
+	struct wlr_buffer base;
+};
+
+static void loading_star_buffer_destroy(struct wlr_buffer *buffer) {
+	struct loading_star_buffer *star = wl_container_of(buffer, star, base);
+	free(star);
+}
+
+static bool loading_star_buffer_begin_access(struct wlr_buffer *buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	*data = (void *)loading_star_PIXELS;
+	*format = DRM_FORMAT_ARGB8888;
+	*stride = (size_t)loading_star_WIDTH * 4;
+	return true;
+}
+
+static void loading_star_buffer_end_access(struct wlr_buffer *buffer) {
+	/* 정적 픽셀이라 끝낼 것이 없다. */
+}
+
+static const struct wlr_buffer_impl loading_star_buffer_impl = {
+	.destroy = loading_star_buffer_destroy,
+	.begin_data_ptr_access = loading_star_buffer_begin_access,
+	.end_data_ptr_access = loading_star_buffer_end_access,
+};
+
+/* 실패하면 NULL — 호출부는 검정 배경만 남기고 별 없이 진행한다. */
+static struct wlr_buffer *loading_star_buffer_create(void) {
+	struct loading_star_buffer *buffer = calloc(1, sizeof(*buffer));
 	if (buffer == NULL) {
 		wlr_log(WLR_ERROR, "loading: 별 버퍼를 만들지 못했다");
 		return NULL;
 	}
-
-	void *data;
-	uint32_t fmt;
-	size_t stride;
-	if (!wlr_buffer_begin_data_ptr_access(buffer,
-			WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &fmt, &stride)) {
-		wlr_log(WLR_ERROR, "loading: 별 버퍼에 쓰지 못했다");
-		wlr_buffer_drop(buffer);
-		return NULL;
-	}
-	for (int y = 0; y < loading_star_HEIGHT; y++) {
-		memcpy((char *)data + (size_t)y * stride,
-			loading_star_PIXELS + (size_t)y * loading_star_WIDTH * 4,
-			loading_star_WIDTH * 4);
-	}
-	wlr_buffer_end_data_ptr_access(buffer);
+	wlr_buffer_init(&buffer->base, &loading_star_buffer_impl,
+		loading_star_WIDTH, loading_star_HEIGHT);
 	/* 프로세스가 끝날 때까지 붙잡고 쓴다. 그래서 여기서 drop하지 않는다. */
-	return buffer;
+	return &buffer->base;
 }
 
 /* 출력 하나의 로딩 배경과 ✦를 출력 크기에 맞춘다. 출력 모드가 바뀌면 다시 부른다. */
@@ -1224,6 +1234,11 @@ static void loading_screen_hide(struct perennis_server *server) {
 	if (server->loading_tree != NULL) {
 		wlr_scene_node_set_enabled(&server->loading_tree->node, false);
 	}
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	long shown_ms = (now.tv_sec - server->loading_start.tv_sec) * 1000 +
+		(now.tv_nsec - server->loading_start.tv_nsec) / 1000000;
+	wlr_log(WLR_INFO, "loading: %ldms 만에 걷었다", shown_ms);
 	if (server->loading_timeout != NULL) {
 		/* 0은 타이머를 끄라는 뜻이다. 소스는 종료 때 한 번만 없앤다 —
 		 * 콜백 안에서 wl_event_source_remove를 부르면 위험하다. */
@@ -2678,7 +2693,8 @@ int main(int argc, char *argv[]) {
 	 * 생기므로 그보다 먼저 준비돼 있어야 한다. */
 	server.loading_tree = wlr_scene_tree_create(&server.scene->tree);
 	server.loading_visible = true;
-	server.loading_star_buffer = loading_star_buffer_create(&server);
+	clock_gettime(CLOCK_MONOTONIC, &server.loading_start);
+	server.loading_star_buffer = loading_star_buffer_create();
 	server.loading_timeout = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display), loading_timeout_fire,
 		&server);
