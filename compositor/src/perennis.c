@@ -195,6 +195,8 @@ struct perennis_toplevel {
 	/* The radius currently applied to the nodes above. 0 is also the default
 	 * for a fresh scene node, so a zeroed struct means "nothing to do yet". */
 	int corner_radius;
+	/* The surface's top radius, 0 when our titlebar carries the top curve. */
+	int corner_top;
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
@@ -1618,13 +1620,14 @@ static struct wlr_scene_buffer *find_surface_buffer(struct wlr_scene_tree *tree,
 	return NULL;
 }
 
-/* Round the window's bottom corners, and the top corners of our own titlebar.
- * The client surface's top corners stay square: apps that draw their own
- * controls there (Firefox) get a gap beside those buttons otherwise. The bar is
- * ours, so its curve is fine. Maximized windows keep all four square — they
- * touch the screen edges. */
+/* Whichever of the two is the window's top edge carries the top curve: our
+ * titlebar when we draw one, the client surface when the client draws its own
+ * decorations (Firefox). Both get the bottom curve. Maximized windows keep all
+ * four square — they touch the screen edges. */
 static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	int radius = toplevel->maximized ? 0 : WINDOW_RADIUS;
+	/* No titlebar means the client surface *is* the top edge. */
+	int top = toplevel->titlebar_height == 0 ? radius : 0;
 	if (toplevel->surface_buffer == NULL) {
 		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
 			toplevel->xdg_toplevel->base->surface);
@@ -1633,13 +1636,17 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	 * The check matters: this runs on every commit, and re-setting the radius
 	 * would damage the whole window every frame. */
 	if (toplevel->surface_buffer == NULL ||
-			toplevel->corner_radius == radius) {
+			(toplevel->corner_top == top &&
+			 toplevel->corner_radius == radius)) {
 		return;
 	}
 	wlr_scene_buffer_set_corner_radii(toplevel->surface_buffer,
-		(struct fx_corner_radii){.bottom_left = radius, .bottom_right = radius});
+		(struct fx_corner_radii){
+			.top_left = top, .top_right = top,
+			.bottom_left = radius, .bottom_right = radius});
 	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
 		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
+	toplevel->corner_top = top;
 	toplevel->corner_radius = radius;
 }
 
@@ -2202,6 +2209,8 @@ static void toplevel_set_titlebar(struct perennis_toplevel *toplevel, bool shown
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, shown);
 	wlr_scene_node_set_position(&toplevel->surface_tree->node, 0,
 		toplevel->titlebar_height);
+	/* Who carries the window's top curve has just changed. */
+	toplevel_apply_corners(toplevel);
 }
 
 /* The decoration object a client created for this toplevel, if any. Found
