@@ -67,6 +67,9 @@ struct perennis_server {
 	/* ✦ 픽셀을 담은 버퍼. 출력마다 wlr_scene_buffer가 이걸 가리킨다.
 	 * 만들지 못하면 NULL이고, 그때는 검정 배경만 뜬다. */
 	struct wlr_buffer *loading_star_buffer;
+	/* 진행 바의 알약 두 장 — 트랙색과 채움색. */
+	struct wlr_buffer *loading_bar_track_buffer;
+	struct wlr_buffer *loading_bar_fill_buffer;
 	bool loading_visible;
 	/* 셸의 배경화면이 이미 매핑됐는가. 최소 표시 시간이 다 되면 걷는다. */
 	bool loading_bg_mapped;
@@ -156,9 +159,10 @@ struct perennis_output {
 	/* 로딩화면에서 이 출력 몫의 검정 배경과 ✦. loading_tree 아래에 산다. */
 	struct wlr_scene_rect *loading_bg;
 	struct wlr_scene_buffer *loading_star;
-	/* ✦ 아래의 진행 바. 트랙은 고정이고 fill의 폭만 자란다. */
-	struct wlr_scene_rect *loading_bar_track;
-	struct wlr_scene_rect *loading_bar_fill;
+	/* ✦ 아래의 진행 바. 트랙은 알약 전체를 그리고, fill은 같은 알약을
+	 * 왼쪽부터 잘라 그린다 — 그래서 오른쪽 끝이 각진 채로 자란다. */
+	struct wlr_scene_buffer *loading_bar_track;
+	struct wlr_scene_buffer *loading_bar_fill;
 };
 
 /* output_request_state가 output_frame보다 먼저 정의돼 있어서 미리 알린다. */
@@ -1186,55 +1190,123 @@ static const float loading_bg_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 /* ✦ 아래 진행 바. 레퍼런스(macOS Mojave 부팅화면, 1920x1080) 실측값이다:
  * 전체 폭 234px, 높이 6px, 화면 중앙에서 178px 아래, 가로는 가운데 정렬.
  * 왼쪽부터 채워지고 나머지는 어두운 트랙으로 남는다. 색은 나머지 코드와
- * 같은 방식으로 sRGB 값을 0~1로 옮겼다 (38/255, 213/255). */
+ * 같은 방식으로 sRGB 값을 0~1로 옮겼다 (38/255, 213/255). 회색조다. */
 #define LOADING_BAR_W 234
 #define LOADING_BAR_H 6
 #define LOADING_BAR_TOP 178
-static const float loading_bar_track_color[4] = {0.149f, 0.149f, 0.149f, 1.0f};
-static const float loading_bar_fill_color[4] = {0.835f, 0.835f, 0.835f, 1.0f};
+#define LOADING_BAR_TRACK 0.149f
+#define LOADING_BAR_FILL 0.835f
 
-/* ✦ 픽셀을 CPU 메모리째 감싼 버퍼. gbm 할당자로 만들면 이 VM(virtio-gpu)에서
- * begin_data_ptr_access가 실패해 픽셀을 넣을 수 없다. 픽셀은 정적이므로
- * loading-star.h의 배열을 그대로 가리키기만 하면 된다 — 렌더러가 이 버퍼를
+/* 픽셀을 CPU 메모리째 감싼 버퍼. gbm 할당자로 만들면 이 VM(virtio-gpu)에서
+ * begin_data_ptr_access가 실패해 픽셀을 넣을 수 없다. 렌더러는 이 버퍼를
  * 텍스처로 올릴 때 같은 통로(data ptr)로 읽어간다. */
-struct loading_star_buffer {
+struct loading_pixel_buffer {
 	struct wlr_buffer base;
+	unsigned char *data;
+	size_t stride;
 };
 
-static void loading_star_buffer_destroy(struct wlr_buffer *buffer) {
-	struct loading_star_buffer *star = wl_container_of(buffer, star, base);
-	free(star);
+static void loading_pixel_buffer_destroy(struct wlr_buffer *buffer) {
+	struct loading_pixel_buffer *buf = wl_container_of(buffer, buf, base);
+	free(buf->data);
+	free(buf);
 }
 
-static bool loading_star_buffer_begin_access(struct wlr_buffer *buffer,
+static bool loading_pixel_buffer_begin_access(struct wlr_buffer *buffer,
 		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
-	*data = (void *)loading_star_PIXELS;
+	struct loading_pixel_buffer *buf = wl_container_of(buffer, buf, base);
+	*data = buf->data;
 	*format = DRM_FORMAT_ARGB8888;
-	*stride = (size_t)loading_star_WIDTH * 4;
+	*stride = buf->stride;
 	return true;
 }
 
-static void loading_star_buffer_end_access(struct wlr_buffer *buffer) {
-	/* 정적 픽셀이라 끝낼 것이 없다. */
+static void loading_pixel_buffer_end_access(struct wlr_buffer *buffer) {
+	/* 픽셀을 밖에서 고치지 않으므로 끝낼 것이 없다. */
 }
 
-static const struct wlr_buffer_impl loading_star_buffer_impl = {
-	.destroy = loading_star_buffer_destroy,
-	.begin_data_ptr_access = loading_star_buffer_begin_access,
-	.end_data_ptr_access = loading_star_buffer_end_access,
+static const struct wlr_buffer_impl loading_pixel_buffer_impl = {
+	.destroy = loading_pixel_buffer_destroy,
+	.begin_data_ptr_access = loading_pixel_buffer_begin_access,
+	.end_data_ptr_access = loading_pixel_buffer_end_access,
 };
 
-/* 실패하면 NULL — 호출부는 검정 배경만 남기고 별 없이 진행한다. */
-static struct wlr_buffer *loading_star_buffer_create(void) {
-	struct loading_star_buffer *buffer = calloc(1, sizeof(*buffer));
+/* 픽셀 배열을 복사해 버퍼로 만든다. stride는 바이트 단위. 실패하면 NULL —
+ * 호출부는 그 조각 없이 진행한다. */
+static struct wlr_buffer *loading_pixel_buffer_create(int width, int height,
+		const unsigned char *pixels, size_t stride) {
+	struct loading_pixel_buffer *buffer = calloc(1, sizeof(*buffer));
 	if (buffer == NULL) {
-		wlr_log(WLR_ERROR, "loading: 별 버퍼를 만들지 못했다");
 		return NULL;
 	}
-	wlr_buffer_init(&buffer->base, &loading_star_buffer_impl,
-		loading_star_WIDTH, loading_star_HEIGHT);
+	buffer->data = malloc(stride * (size_t)height);
+	if (buffer->data == NULL) {
+		free(buffer);
+		return NULL;
+	}
+	memcpy(buffer->data, pixels, stride * (size_t)height);
+	buffer->stride = stride;
+	wlr_buffer_init(&buffer->base, &loading_pixel_buffer_impl, width, height);
 	/* 프로세스가 끝날 때까지 붙잡고 쓴다. 그래서 여기서 drop하지 않는다. */
 	return &buffer->base;
+}
+
+/* ✦는 글리프라 미리 구운 loading-star.h를 그대로 쓴다 */
+static struct wlr_buffer *loading_star_buffer_create(void) {
+	struct wlr_buffer *buffer = loading_pixel_buffer_create(
+		loading_star_WIDTH, loading_star_HEIGHT, loading_star_PIXELS,
+		(size_t)loading_star_WIDTH * 4);
+	if (buffer == NULL) {
+		wlr_log(WLR_ERROR, "loading: 별 버퍼를 만들지 못했다");
+	}
+	return buffer;
+}
+
+/* 진행 바를 알약 모양으로 굽는다 — 양 끝이 반지름 3인 반원이고, 픽셀마다 4x4
+ * 슈퍼샘플링으로 가장자리를 부드럽게 만든다. 레퍼런스가 그렇다: 트랙은 양 끝이
+ * 둥글고, 채워진 부분은 왼쪽 끝만 둥글고 오른쪽은 각진 채로 자란다. 그래서
+ * 이 알약을 잘라 쓰면 두 모양이 한 버퍼에서 나온다 (아래 anim_tick).
+ *
+ * 모양을 헤더로 굽지 않고 여기서 계산하는 이유: 알약은 순수한 도형이라
+ * LOADING_BAR_W/H를 고치면 모양이 저절로 따라온다. 굽어 두면 상수와 그림이
+ * 어긋나도 아무도 모른다. */
+static struct wlr_buffer *loading_bar_buffer_create(float value) {
+	const int w = LOADING_BAR_W, h = LOADING_BAR_H, r = h / 2;
+	const unsigned char c = (unsigned char)(value * 255.0f + 0.5f);
+	size_t stride = (size_t)w * 4;
+	unsigned char *pixels = calloc((size_t)h, stride);
+	if (pixels == NULL) {
+		return NULL;
+	}
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			int hits = 0;
+			for (int sy = 0; sy < 4; sy++) {
+				for (int sx = 0; sx < 4; sx++) {
+					double px = x + (sx + 0.5) / 4.0;
+					double py = y + (sy + 0.5) / 4.0;
+					/* 가장 가까운 반원 중심까지의 거리로 판정한다. */
+					double cx = px < r ? r : (px > w - r ? w - r : px);
+					double dx = px - cx, dy = py - r;
+					if (dx * dx + dy * dy <= (double)r * r) {
+						hits++;
+					}
+				}
+			}
+			unsigned char a = (unsigned char)(hits * 255 / 16);
+			unsigned char *p = pixels + (size_t)y * stride + (size_t)x * 4;
+			/* DRM_FORMAT_ARGB8888은 premultiplied — 색에 알파를 미리 곱한다. */
+			p[0] = p[1] = p[2] = (unsigned char)(c * a / 255);
+			p[3] = a;
+		}
+	}
+	struct wlr_buffer *buffer =
+		loading_pixel_buffer_create(w, h, pixels, stride);
+	free(pixels);
+	if (buffer == NULL) {
+		wlr_log(WLR_ERROR, "loading: 진행 바 버퍼를 만들지 못했다");
+	}
+	return buffer;
 }
 
 /* 출력 하나의 로딩 배경·✦·진행 바를 출력 크기에 맞춘다. 출력 모드가 바뀌면
@@ -1304,13 +1376,20 @@ static int loading_anim_tick(void *data) {
 	if (t > 1.0) {
 		t = 1.0;
 	}
-	int width = (int)(LOADING_BAR_W * t);
+	/* 알약을 왼쪽부터 잘라 쓴다 — 왼쪽 끝은 둥글고 오른쪽 끝은 각진 채로
+	 * 자라다가, 다 차면 알약 전체가 드러나 양 끝이 둥글게 보인다. */
+	struct wlr_fbox src = {0, 0, LOADING_BAR_W * t, LOADING_BAR_H};
+	int width = (int)src.width;
 	struct perennis_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		if (output->loading_bar_fill != NULL) {
-			wlr_scene_rect_set_size(output->loading_bar_fill, width,
-				LOADING_BAR_H);
+		struct wlr_scene_buffer *fill = output->loading_bar_fill;
+		if (fill == NULL) {
+			continue;
 		}
+		/* 목적지 크기도 같이 준다. source_box만 주면 잘린 영역이 원래
+		 * 버퍼 폭(234)까지 늘어나서 왼쪽 반원이 옆으로 퍼진다. */
+		wlr_scene_buffer_set_source_box(fill, &src);
+		wlr_scene_buffer_set_dest_size(fill, width, LOADING_BAR_H);
 	}
 	wl_event_source_timer_update(server->loading_anim,
 		t < 1.0 ? ANIM_TICK_MS : 0);
@@ -1417,11 +1496,18 @@ static void server_new_output(struct wl_listener *listener, void *data) {
 		output->loading_star = wlr_scene_buffer_create(server->loading_tree,
 			server->loading_star_buffer);
 	}
-	/* fill은 0폭으로 시작한다. 첫 anim_tick이 폭을 정한다. */
-	output->loading_bar_track = wlr_scene_rect_create(server->loading_tree,
-		LOADING_BAR_W, LOADING_BAR_H, loading_bar_track_color);
-	output->loading_bar_fill = wlr_scene_rect_create(server->loading_tree,
-		0, LOADING_BAR_H, loading_bar_fill_color);
+	if (server->loading_bar_track_buffer != NULL) {
+		output->loading_bar_track = wlr_scene_buffer_create(
+			server->loading_tree, server->loading_bar_track_buffer);
+	}
+	if (server->loading_bar_fill_buffer != NULL) {
+		output->loading_bar_fill = wlr_scene_buffer_create(
+			server->loading_tree, server->loading_bar_fill_buffer);
+		/* 폭 0에서 시작한다. 이게 없으면 첫 anim_tick 전까지 — 컴포지터가
+		 * 뜨자마자의 몇 프레임 — 알약 전체가 채워진 채로 보인다. */
+		struct wlr_fbox empty = {0, 0, 0, LOADING_BAR_H};
+		wlr_scene_buffer_set_source_box(output->loading_bar_fill, &empty);
+	}
 	loading_output_update(output);
 }
 
@@ -2788,6 +2874,8 @@ int main(int argc, char *argv[]) {
 	server.loading_visible = true;
 	clock_gettime(CLOCK_MONOTONIC, &server.loading_start);
 	server.loading_star_buffer = loading_star_buffer_create();
+	server.loading_bar_track_buffer = loading_bar_buffer_create(LOADING_BAR_TRACK);
+	server.loading_bar_fill_buffer = loading_bar_buffer_create(LOADING_BAR_FILL);
 	server.loading_timeout = wl_event_loop_add_timer(
 		wl_display_get_event_loop(server.wl_display), loading_timeout_fire,
 		&server);
@@ -2947,6 +3035,12 @@ int main(int argc, char *argv[]) {
 	}
 	if (server.loading_star_buffer != NULL) {
 		wlr_buffer_drop(server.loading_star_buffer);
+	}
+	if (server.loading_bar_track_buffer != NULL) {
+		wlr_buffer_drop(server.loading_bar_track_buffer);
+	}
+	if (server.loading_bar_fill_buffer != NULL) {
+		wlr_buffer_drop(server.loading_bar_fill_buffer);
 	}
 
 	wl_list_remove(&server.new_xdg_toplevel.link);
