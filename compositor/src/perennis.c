@@ -1628,6 +1628,17 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	int radius = toplevel->maximized ? 0 : WINDOW_RADIUS;
 	/* No titlebar means the client surface *is* the top edge. */
 	int top = toplevel->titlebar_height == 0 ? radius : 0;
+
+	/* The client may draw its own shadow in the margin between the buffer and
+	 * its window geometry (Firefox does, 25px on each side). Rounded corners on
+	 * the buffer land inside that margin, so the visible window stays square.
+	 * Clipping the surface to the geometry makes the rounded corners land on
+	 * the window itself. Geometry equals the surface for clients without a
+	 * shadow margin, so this is a no-op for them. */
+	struct wlr_box clip = toplevel->xdg_toplevel->base->geometry;
+	wlr_scene_subsurface_tree_set_clip(&toplevel->surface_tree->node,
+		wlr_box_empty(&clip) ? NULL : &clip);
+
 	if (toplevel->surface_buffer == NULL) {
 		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
 			toplevel->xdg_toplevel->base->surface);
