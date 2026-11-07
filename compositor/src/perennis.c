@@ -1643,6 +1643,32 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
 			toplevel->xdg_toplevel->base->surface);
 	}
+	{
+		struct wlr_scene_surface *ss = toplevel->surface_buffer != NULL ?
+			wlr_scene_surface_try_from_buffer(toplevel->surface_buffer) : NULL;
+		wlr_log(WLR_INFO, "DBGC %s max=%d bar=%d geo=%d,%d %dx%d "
+			"clip=%d,%d %dx%d dst=%dx%d r=%d,%d,%d,%d",
+			toplevel->xdg_toplevel->app_id != NULL ?
+				toplevel->xdg_toplevel->app_id : "(none)",
+			toplevel->maximized, toplevel->titlebar_height,
+			clip.x, clip.y, clip.width, clip.height,
+			ss != NULL ? ss->WLR_PRIVATE.clip.x : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.y : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.width : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.height : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->dst_width : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->dst_height : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->corners.top_left : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->corners.top_right : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->corners.bottom_left : -1,
+			toplevel->surface_buffer != NULL ?
+				toplevel->surface_buffer->corners.bottom_right : -1);
+	}
 	/* No buffer yet (before the client's first commit), or nothing changed.
 	 * The check matters: this runs on every commit, and re-setting the radius
 	 * would damage the whole window every frame. */
