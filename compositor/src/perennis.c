@@ -197,6 +197,10 @@ struct perennis_toplevel {
 	int corner_radius;
 	/* The surface's top radius, 0 when our titlebar carries the top curve. */
 	int corner_top;
+	/* 진단용 (임시). 마지막으로 덤프한 노드 수와 최대화 상태 — 이게 그대로면
+	 * 씬이 안 바뀐 것이므로 다시 찍지 않는다. */
+	int debug_node_count;
+	bool debug_maximized;
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
@@ -1620,6 +1624,104 @@ static struct wlr_scene_buffer *find_surface_buffer(struct wlr_scene_tree *tree,
 	return NULL;
 }
 
+/* 진단용 (임시 — 원인이 확정되면 지운다).
+ *
+ * 창의 씬 트리를 한 줄씩 찍는다. 로그로 표면 버퍼에 반경이 걸린 것을 확인했는데도
+ * 화면이 각지다면, 반경 없는 다른 노드가 그 위를 덮고 있다는 뜻이다 — 파이어폭스는
+ * 서브서피스를 쓰고 그 버퍼에는 반경이 없다. find_surface_buffer()는 루트 표면 버퍼
+ * 하나만 찾으므로 그 경우를 로그로는 볼 수 없다. 그래서 노드마다 종류·절대 좌표·
+ * 크기·반경·어느 표면인지를 본다.
+ *
+ * 노드 수나 최대화 상태가 바뀔 때만 찍는다. 매 커밋마다 찍으면 로그가 수 MB가 되고,
+ * 리사이즈 중에는 dst 크기가 프레임마다 바뀌어 더 심하다. */
+static int count_scene_nodes(struct wlr_scene_node *node) {
+	int count = 1;
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			count += count_scene_nodes(child);
+		}
+	}
+	return count;
+}
+
+/* 위에서 아래로 찍는다 — 부모 줄 다음에 자식 줄이 온다. 순서가 뒤집히면
+ * 어느 노드가 어느 노드 위에 그려지는지 읽을 수 없다. */
+static void dump_scene_node(struct wlr_scene_node *node, int depth,
+		struct wlr_surface *root_surface) {
+	int lx, ly;
+	wlr_scene_node_coords(node, &lx, &ly);
+
+	char detail[220] = "";
+	const char *kind;
+	switch (node->type) {
+	case WLR_SCENE_NODE_TREE:
+		kind = "tree";
+		break;
+	case WLR_SCENE_NODE_RECT:;
+		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
+		kind = "rect";
+		snprintf(detail, sizeof(detail),
+			" size=%dx%d r=%d,%d,%d,%d color=%.2f,%.2f,%.2f",
+			rect->width, rect->height,
+			rect->corners.top_left, rect->corners.top_right,
+			rect->corners.bottom_right, rect->corners.bottom_left,
+			rect->color[0], rect->color[1], rect->color[2]);
+		break;
+	case WLR_SCENE_NODE_BUFFER:;
+		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
+		kind = "buffer";
+		snprintf(detail, sizeof(detail),
+			" dst=%dx%d srcbuf=%dx%d r=%d,%d,%d,%d surf=%s clip=%d,%d %dx%d",
+			buffer->dst_width, buffer->dst_height,
+			buffer->buffer != NULL ? buffer->buffer->width : -1,
+			buffer->buffer != NULL ? buffer->buffer->height : -1,
+			buffer->corners.top_left, buffer->corners.top_right,
+			buffer->corners.bottom_right, buffer->corners.bottom_left,
+			ss == NULL ? "none" :
+				(ss->surface == root_surface ? "ROOT" : "SUB"),
+			ss != NULL ? ss->WLR_PRIVATE.clip.x : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.y : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.width : -1,
+			ss != NULL ? ss->WLR_PRIVATE.clip.height : -1);
+		break;
+	default:
+		kind = "other";
+		break;
+	}
+
+	wlr_log(WLR_INFO, "DUMP %*s%s at=%d,%d on=%d%s", depth * 2, "", kind,
+		lx, ly, node->enabled, detail);
+
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			dump_scene_node(child, depth + 1, root_surface);
+		}
+	}
+}
+
+static void dump_toplevel_scene(struct perennis_toplevel *toplevel) {
+	int count = count_scene_nodes(&toplevel->scene_tree->node);
+	if (count == toplevel->debug_node_count &&
+			toplevel->maximized == toplevel->debug_maximized) {
+		return;
+	}
+	toplevel->debug_node_count = count;
+	toplevel->debug_maximized = toplevel->maximized;
+
+	struct wlr_surface *root = toplevel->xdg_toplevel->base->surface;
+	struct wlr_box *geo = &toplevel->xdg_toplevel->base->geometry;
+	wlr_log(WLR_INFO, "DUMP ---- %s geo=%d,%d %dx%d max=%d bar=%d ----",
+		toplevel->xdg_toplevel->app_id != NULL ?
+			toplevel->xdg_toplevel->app_id : "(none)",
+		geo->x, geo->y, geo->width, geo->height,
+		toplevel->maximized, toplevel->titlebar_height);
+	dump_scene_node(&toplevel->scene_tree->node, 0, root);
+	wlr_log(WLR_INFO, "DUMP ---- end (%d nodes) ----", count);
+}
+
 /* Whichever of the two is the window's top edge carries the top curve: our
  * titlebar when we draw one, the client surface when the client draws its own
  * decorations (Firefox). Both get the bottom curve. Maximized windows keep all
@@ -1643,48 +1745,24 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
 			toplevel->xdg_toplevel->base->surface);
 	}
-	{
-		struct wlr_scene_surface *ss = toplevel->surface_buffer != NULL ?
-			wlr_scene_surface_try_from_buffer(toplevel->surface_buffer) : NULL;
-		wlr_log(WLR_INFO, "DBGC %s max=%d bar=%d geo=%d,%d %dx%d "
-			"clip=%d,%d %dx%d dst=%dx%d r=%d,%d,%d,%d",
-			toplevel->xdg_toplevel->app_id != NULL ?
-				toplevel->xdg_toplevel->app_id : "(none)",
-			toplevel->maximized, toplevel->titlebar_height,
-			clip.x, clip.y, clip.width, clip.height,
-			ss != NULL ? ss->WLR_PRIVATE.clip.x : -1,
-			ss != NULL ? ss->WLR_PRIVATE.clip.y : -1,
-			ss != NULL ? ss->WLR_PRIVATE.clip.width : -1,
-			ss != NULL ? ss->WLR_PRIVATE.clip.height : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->dst_width : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->dst_height : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->corners.top_left : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->corners.top_right : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->corners.bottom_left : -1,
-			toplevel->surface_buffer != NULL ?
-				toplevel->surface_buffer->corners.bottom_right : -1);
-	}
 	/* No buffer yet (before the client's first commit), or nothing changed.
 	 * The check matters: this runs on every commit, and re-setting the radius
 	 * would damage the whole window every frame. */
-	if (toplevel->surface_buffer == NULL ||
-			(toplevel->corner_top == top &&
-			 toplevel->corner_radius == radius)) {
-		return;
+	bool radius_changed = toplevel->surface_buffer != NULL &&
+		(toplevel->corner_top != top || toplevel->corner_radius != radius);
+	if (radius_changed) {
+		wlr_scene_buffer_set_corner_radii(toplevel->surface_buffer,
+			(struct fx_corner_radii){
+				.top_left = top, .top_right = top,
+				.bottom_left = radius, .bottom_right = radius});
+		wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
+			(struct fx_corner_radii){.top_left = radius, .top_right = radius});
+		toplevel->corner_top = top;
+		toplevel->corner_radius = radius;
 	}
-	wlr_scene_buffer_set_corner_radii(toplevel->surface_buffer,
-		(struct fx_corner_radii){
-			.top_left = top, .top_right = top,
-			.bottom_left = radius, .bottom_right = radius});
-	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
-		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
-	toplevel->corner_top = top;
-	toplevel->corner_radius = radius;
+	/* 진단용 (임시). 조기 반환 경로에서도 타야 한다 — 안 그러면 씬이 바뀐
+	 * 순간을 놓친다. 중복 출력은 dump 쪽에서 자체적으로 막는다. */
+	dump_toplevel_scene(toplevel);
 }
 
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
