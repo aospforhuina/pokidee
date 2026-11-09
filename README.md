@@ -113,5 +113,4 @@ perennis/
 └── tools/             # qmlrender — QML 조각을 개발 기계에서 그려 보는 도구
 ```
 
-작업을 이어받을 때는 `HANDOVER.md`부터 읽는다 (`CURRENT_STATUS.md` → `NEXT_STEPS.md`
-→ 필요할 때 `plan.md`).
+작업을 이어받을 때는 `plan.md`를 읽는다.
