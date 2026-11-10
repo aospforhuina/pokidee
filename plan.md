@@ -186,6 +186,8 @@ VM 실측으로 **파이어폭스 네 모서리가 둥글게** 나오는 것을 
 | [docs/milestones.md](docs/milestones.md) | M1~M7 상세 진행 기록 | 옛 결정의 배경을 확인할 때 |
 | [docs/pitfalls.md](docs/pitfalls.md) | 겪은 함정 21개 (번호 유지) | 같은 지뢰를 밟기 전에 |
 | [docs/debugging-log.md](docs/debugging-log.md) | 원인 추적·재현 절차 | 비슷한 증상을 다시 만났을 때 |
+| [docs/coding-rules.md](docs/coding-rules.md) | 새 코드 작성 규칙·반복 실수 패턴 | **세션 시작 시 (1절 필수)** |
+| [docs/known-tech-debt.md](docs/known-tech-debt.md) | 고치지 않고 남긴 결함 기록 | 다음 리팩터링 작업에서 |
 
 **규칙:** 새 마일스톤이 끝나면 그 상세 기록은 `docs/milestones.md`로 내리고, 여기에는
 한 줄 요약과 커밋 해시만 남긴다. 함정을 새로 만나면 `docs/pitfalls.md`에 번호를 이어 붙인다.

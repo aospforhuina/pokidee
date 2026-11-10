@@ -18,6 +18,9 @@ shell/perennis-session-v1-protocol.c
 *.o
 tools/menufixture/menufixture
 tools/qmlrender/qmlrender
+# 함정 게이트 스크립트가 만드는 파이썬 캐시
+__pycache__/
+*.pyc
 lastnight.txt
 # /export 한 대화 기록. 자격증명이 섞여 들어올 수 있어 저장소에 넣지 않는다.
 backup*.txt
