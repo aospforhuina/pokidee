@@ -1744,6 +1744,19 @@ static void begin_interactive(struct perennis_toplevel *toplevel,
 	/* A slide in flight would fight the pointer for the window's position. */
 	anim_cancel(toplevel);
 
+	/* Dragging a maximized window pops it back to its pre-maximize size first,
+	 * exactly as macOS does — you end up holding the *restored* window, not a
+	 * screen-sized one. `toplevel_set_maximized` restores `saved`, but the
+	 * restore runs as a slide; a drag has to be instant, so cancel that slide
+	 * and drop the window straight onto its restored position before the grabs
+	 * below anchor to it. */
+	if (toplevel->maximized) {
+		toplevel_set_maximized(toplevel, false);
+		anim_cancel(toplevel);
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			toplevel->saved.x, toplevel->saved.y);
+	}
+
 	server->grabbed_toplevel = toplevel;
 	server->cursor_mode = mode;
 
