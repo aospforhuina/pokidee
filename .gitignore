@@ -19,6 +19,8 @@ shell/perennis-session-v1-protocol.c
 tools/menufixture/menufixture
 tools/qmlrender/qmlrender
 lastnight.txt
+# /export 한 대화 기록. 자격증명이 섞여 들어올 수 있어 저장소에 넣지 않는다.
+backup*.txt
 
 # Pretendard 웨이트 중 셸이 쓰는 둘(Regular·Bold)만 저장소에 둔다.
 # 나머지는 14MB 중 11MB라 저장소를 쓸데없이 키운다 (fonts/README.md 참고).
