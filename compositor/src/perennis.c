@@ -187,16 +187,6 @@ struct perennis_toplevel {
 	struct wlr_scene_tree *titlebar;
 	struct wlr_scene_rect *titlebar_bar;
 	int titlebar_height; /* 0 when the client draws its own decorations */
-	/* The node holding the client's pixels, once it has committed a buffer.
-	 * Rounded corners are a property of the buffer itself, so this is where
-	 * they go. It lives as long as the surface tree, which lives as long as
-	 * the toplevel, so caching it is safe. */
-	struct wlr_scene_buffer *surface_buffer;
-	/* The radius currently applied to the nodes above. 0 is also the default
-	 * for a fresh scene node, so a zeroed struct means "nothing to do yet". */
-	int corner_radius;
-	/* The surface's top radius, 0 when our titlebar carries the top curve. */
-	int corner_top;
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
 	bool minimized;
@@ -1595,29 +1585,54 @@ static void xdg_toplevel_unmap(struct wl_listener *listener, void *data) {
 	session_logout_check(toplevel->server);
 }
 
-/* The scene buffer node holding `surface`'s pixels, anywhere under `tree`.
- * A plain child scan is not enough: wlr_scene_surface_create() nests the node in
- * a subsurface tree. */
-static struct wlr_scene_buffer *find_surface_buffer(struct wlr_scene_tree *tree,
-		struct wlr_surface *surface) {
-	struct wlr_scene_node *node;
-	wl_list_for_each(node, &tree->children, link) {
-		if (node->type == WLR_SCENE_NODE_BUFFER) {
-			struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
-			struct wlr_scene_surface *scene_surface =
-				wlr_scene_surface_try_from_buffer(buffer);
-			if (scene_surface != NULL && scene_surface->surface == surface) {
-				return buffer;
-			}
-		} else if (node->type == WLR_SCENE_NODE_TREE) {
-			struct wlr_scene_buffer *found = find_surface_buffer(
-				wlr_scene_tree_from_node(node), surface);
-			if (found != NULL) {
-				return found;
-			}
+/* 창의 표면 버퍼마다 반경을 건다. 창의 어느 모서리에 닿는지로 정한다: 아래
+ * 끝에 닿는 버퍼가 아래 곡률을, 위 끝에 닿는 버퍼가 위 곡률을 맡는다. 창 안쪽에만
+ * 있는 버퍼는 각진 채로 둔다.
+ *
+ * 루트 표면 버퍼 하나만 보면 안 된다 — 파이어폭스는 서브서피스로 창 아래쪽을
+ * 채운다. 2026-11-09 덤프가 그 증거다:
+ *
+ *   buffer at=0,46  dst=785x620 r=6,6,6,6 surf=ROOT   ← 아래 끝 666
+ *     buffer at=0,83 dst=785x583 r=0,0,0,0 surf=SUB   ← 아래 끝 666
+ *
+ * 둥근 루트 위를 각진 서브서피스가 정확히 같은 높이까지 덮어서 화면이 네모였다.
+ *
+ * wlr_scene_buffer_set_corner_radii()는 값이 같으면 스스로 반환하므로
+ * (scenefx types/scene/wlr_scene.c), 매 커밋 불러도 다시 그리지 않는다. */
+static void apply_corners_to_buffers(struct wlr_scene_node *node,
+		const struct wlr_box *window, int radius, int top) {
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			apply_corners_to_buffers(child, window, radius, top);
 		}
+		return;
 	}
-	return NULL;
+	if (node->type != WLR_SCENE_NODE_BUFFER) {
+		return;
+	}
+	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+	/* Only surface buffers: nothing else is parented inside this tree, and a
+	 * node that draws no surface has no window edge to round. */
+	if (wlr_scene_surface_try_from_buffer(buffer) == NULL ||
+			buffer->dst_height <= 0) {
+		return;
+	}
+
+	int bx, by;
+	wlr_scene_node_coords(node, &bx, &by);
+	struct fx_corner_radii corners = {0};
+	/* Touching the top edge. The client's own shadow margin is clipped away
+	 * above, so the surface starts at the window, not above it. */
+	if (by <= window->y) {
+		corners.top_left = top;
+		corners.top_right = top;
+	}
+	if (by + buffer->dst_height >= window->y + window->height) {
+		corners.bottom_left = radius;
+		corners.bottom_right = radius;
+	}
+	wlr_scene_buffer_set_corner_radii(buffer, corners);
 }
 
 /* Whichever of the two is the window's top edge carries the top curve: our
@@ -1639,26 +1654,20 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 	wlr_scene_subsurface_tree_set_clip(&toplevel->surface_tree->node,
 		wlr_box_empty(&clip) ? NULL : &clip);
 
-	if (toplevel->surface_buffer == NULL) {
-		toplevel->surface_buffer = find_surface_buffer(toplevel->surface_tree,
-			toplevel->xdg_toplevel->base->surface);
-	}
-	/* No buffer yet (before the client's first commit), or nothing changed.
-	 * The check matters: this runs on every commit, and re-setting the radius
-	 * would damage the whole window every frame. */
-	if (toplevel->surface_buffer == NULL ||
-			(toplevel->corner_top == top &&
-			 toplevel->corner_radius == radius)) {
-		return;
-	}
-	wlr_scene_buffer_set_corner_radii(toplevel->surface_buffer,
-		(struct fx_corner_radii){
-			.top_left = top, .top_right = top,
-			.bottom_left = radius, .bottom_right = radius});
+	/* The window box the surface buffers are measured against: where the surface
+	 * tree sits, sized by the client's geometry. */
+	struct wlr_scene_node *surface_node = &toplevel->surface_tree->node;
+	int sx, sy;
+	wlr_scene_node_coords(surface_node, &sx, &sy);
+	struct wlr_box window = {
+		.x = sx,
+		.y = sy,
+		.width = clip.width,
+		.height = clip.height,
+	};
+	apply_corners_to_buffers(surface_node, &window, radius, top);
 	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
 		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
-	toplevel->corner_top = top;
-	toplevel->corner_radius = radius;
 }
 
 static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
