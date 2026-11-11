@@ -4,8 +4,8 @@
 도구 모음. 외부 의존성(PIL/numpy)이 없어 어떤 환경이든 돌아간다. 레퍼런스
 스크린샷을 **눈으로 보지 않고** 특정 좌표의 색·경계를 수치로 뽑는 데 쓴다.
 
-> ⚠ **도구 위치:** 저장소가 아니라 `~/.claude/scratchpad/pngcrop/`. 임시 성격이라
-> 커밋하지 않는다. 새 세션에서도 같은 위치를 쓴다(스냅샷이 아닌 실측값만 저장소에).
+> ✅ **도구 위치:** `tools/pngcrop/` (저장소에 포함). `~/`.claude/scratchpad`의
+> 원본을 저장소로 옮겼다(`sys.path`는 절대경로 → 스크립트 위치 기준 상대경로).
 > 이 문서는 도구의 존재와 사용법을 기억하기 위한 색인이다.
 
 ## 파일 구성
@@ -76,15 +76,11 @@ python3 crop.py in.png out.png <x> <y> <w> <h> [scale]  # scale=정수 배율
 픽셀/이미지 실측 파이썬을 저장소·홈·/tmp 어디에도 두지 않았다 (플러그인·다른
 프로젝트 코드는 무관).
 
-> ⚠ **레퍼런스는 새로 찍은 것을 쓴다.** M8 타이틀바 실측은 사용자가 새로 찍는
-> macOS 창 스크린샷(다크, HiDPI 끔)을 기준으로 한다. 과거에 남아 있던
-> `/tmp/*.png`·`refs/mojave/*.bmp`(macosdock 등)는 정확성·요청사항 일치가
-> 보장되지 않아 **실측 재료로 쓰지 않는다.** 새 사진이 오면 `bmp2png.py`로
-> PNG로 바꿔 `crop.py --sample`·`analyze.py`로 실측한다.
->
-> 지금 저장소에 있는 레퍼런스 BMP 파일명:
+> ✅ **레퍼런스: 사용자가 지정한 최신(2026-11-11) BMP를 쓴다.**
 > `refs/mojave/screenshots/finder-window-titlebar.bmp`,
-> `refs/mojave/screenshots/terminal-titlebar.bmp` — 실측 전에 새 사진으로 갈아끼운다.
+> `refs/mojave/screenshots/terminal-titlebar.bmp` (터미널·finder 창, 다크).
+> 실측 전에 별도의 새 사진을 요청하지 않는다 — 이 두 최신 파일이 M8 타이틀바의
+> 기준 재료다. `bmp2png.py`로 PNG로 바꿔 `crop.py --sample`·`analyze.py`로 실측.
 
 ## 관련: 픽셀→C 헤더 구우기 (`loading-star.h`)
 M7 부팅 로딩 ✦는 QML을 렌더한 뒤 `/tmp/png2header.py`로 raw RGBA C 헤더로 구워
