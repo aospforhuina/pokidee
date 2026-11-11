@@ -345,4 +345,5 @@ buffer at=0,46  dst=785x620 r=6,6,6,6 surf=ROOT   ← 아래 끝 666
 - **최대화된 창의 곡률은 `maximized`가 풀려야 돌아온다.** 인터랙티브 경로
   (`process_cursor_move`·`process_cursor_resize`)가 이 플래그를 안 풀어서, 최대화
   중에 줄인 창이 `radius=0`으로 굳는다. **M7에서 고치지 않고 넘겼다** — plan.md의
-  "열려 있는 항목"에 있다.
+  "열려 있는 항목"에 있다. (2026-11-11 닫음: `dbd9de7` — 인터랙티브 시작이
+  `maximized`를 풀도록 고쳐 양쪽 다 해결)
