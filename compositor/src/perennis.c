@@ -42,6 +42,7 @@
 
 #include "appmenu-server-protocol.h"
 #include "loading-star.h"
+#include "titlebar-assets.h"
 #include "perennis-appmenu-server-protocol.h"
 #include "perennis-session-server-protocol.h"
 
@@ -185,7 +186,12 @@ struct perennis_toplevel {
 	/* Titlebar nodes; created for every window but only enabled for windows
 	 * we decorate. `titlebar_height` is what the rest of the code reads. */
 	struct wlr_scene_tree *titlebar;
-	struct wlr_scene_rect *titlebar_bar;
+	/* 바 그라디언트 텍스처 (활성 창의 #595959→#414141→#3c3c3c). */
+	struct wlr_scene_buffer *titlebar_bar;
+	/* 구면 그라디언트 트래픽 라이트 3개 (닫기/최소/최대). */
+	struct wlr_scene_buffer *traffic[3];
+	/* 호버 시 버튼 위에 나타나는 글리프(×/−/▢). 기본은 숨김. */
+	struct wlr_scene_buffer *glyph[3];
 	int titlebar_height; /* 0 when the client draws its own decorations */
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
@@ -256,13 +262,10 @@ struct perennis_appmenu {
 #define TITLEBAR_H 22
 #define TITLEBAR_BTN 12
 #define TITLEBAR_BTN_GAP 8
-/* macOS 트래픽 라이트는 창 가장자리에서 왼쪽 9·위 6에 놓인다
- * (new-ref-11-2/only-finder.png 실측: 창 테두리 x=574 → 빨강 583,
- * 창 위 y=158 → 버튼 위 164). 우리 창에는 1px 테두리가 없으므로 같은
- * 값이 곧 눈에 보이는 가장자리로부터의 거리다. 높이는 22라 위 6·아래 4로
- * 살짝 치우치는데, 레퍼런스도 테두리를 빼고 세면 5/5라 이 1px은 테두리 몫이다. */
-#define TITLEBAR_BTN_TOP 6
-#define TITLEBAR_BTN_MARGIN 9
+/* macOS 트래픽 라이트 배치 (M8 레퍼런스 real측, 2026-11-12). 창 경계에서
+ * 왼쪽 8·위 5px — finder y=16 시작·버튼 y=21, terminal 창 x=75·버튼 x=84. */
+#define TITLEBAR_BTN_TOP 5
+#define TITLEBAR_BTN_MARGIN 8
 
 /* 창 모서리 반경. 레퍼런스(new-ref-11-2/only-finder.png, 1920x1080 1x)의
  * Finder 창 왼쪽 위 모서리를 행마다 스캔해 얻은 값이다: 왼쪽 끝에서 안쪽으로
@@ -277,16 +280,6 @@ struct perennis_decoration {
 	bool mode_sent;      /* has the client been told server-side yet? */
 	struct wl_listener request_mode;
 	struct wl_listener destroy;
-};
-
-static const float titlebar_color[4] = {0.11f, 0.11f, 0.13f, 1.0f};
-/* Traffic lights, left to right: close, minimize, maximize. Values are the
- * reference's pixel colors (new-ref-11-2/only-finder.png: 252,80,82 / 254,198,50
- * / 56,215,68) divided by 255. */
-static const float titlebar_button_colors[3][4] = {
-	{0.988f, 0.314f, 0.322f, 1.0f},
-	{0.996f, 0.776f, 0.196f, 1.0f},
-	{0.220f, 0.843f, 0.267f, 1.0f},
 };
 
 static int titlebar_button_x(int index) {
@@ -307,6 +300,7 @@ static void toplevel_set_maximized(struct perennis_toplevel *toplevel,
 		bool maximized);
 static void toplevel_set_minimized(struct perennis_toplevel *toplevel,
 		bool minimized);
+static void titlebar_bar_resize(struct perennis_toplevel *toplevel);
 static void begin_interactive(struct perennis_toplevel *toplevel,
 		enum perennis_cursor_mode mode, uint32_t edges);
 static struct perennis_decoration *decoration_for(struct perennis_server *server,
@@ -796,6 +790,29 @@ static struct perennis_toplevel *toplevel_at_window(struct perennis_server *serv
 	return NULL;
 }
 
+/* 커서가 데코레이션 창의 어느 버튼 위인지에 따라 글리프(×/−/▢)를 켜고
+ * 나머지는 끈다. macOS처럼 버튼에 호버할 때만 기호가 나타난다. */
+static void titlebar_update_hover(struct perennis_server *server) {
+	/* 커서 아래 창의 호버된 버튼을 찾아 그 창의 글리프만 켜고, 나머지 전
+	 * 창의 글리프는 끈다. 커서가 창을 벗어나면(위 창 없음) 전부 꺼야 한다. */
+	int hovered = -1;
+	struct perennis_toplevel *window = toplevel_at_window(server,
+			server->cursor->x, server->cursor->y);
+	if (window != NULL && window->titlebar_height != 0) {
+		hovered = titlebar_button_at(window, server->cursor->x);
+	}
+	struct perennis_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->titlebar_height == 0) {
+			continue;
+		}
+		for (int i = 0; i < 3; i++) {
+			bool on = (toplevel == window && i == hovered);
+			wlr_scene_node_set_enabled(&toplevel->glyph[i]->node, on);
+		}
+	}
+}
+
 /* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
 static uint32_t toplevel_resize_edges(struct perennis_toplevel *toplevel,
 		double lx, double ly) {
@@ -914,6 +931,10 @@ static void process_cursor_motion(struct perennis_server *server, uint32_t time)
 		process_cursor_resize(server);
 		return;
 	}
+
+	/* macOS는 버튼에 호버할 때만 ×/−/▢ 글리프가 나타난다. 커서가 어느
+	 * 버튼 위인지에 따라 해당 글리프를 켜고 나머지는 끈다. */
+	titlebar_update_hover(server);
 
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
@@ -1684,8 +1705,7 @@ static void xdg_toplevel_commit(struct wl_listener *listener, void *data) {
 
 	/* Keep the bar as wide as the window. The client is free to resize itself
 	 * whenever it likes, so this cannot be done once at creation. */
-	wlr_scene_rect_set_size(toplevel->titlebar_bar,
-		toplevel->xdg_toplevel->base->geometry.width, TITLEBAR_H);
+	titlebar_bar_resize(toplevel);
 
 	/* A decoration asked for before this window's first commit could not be
 	 * answered yet; now it can. */
@@ -2215,20 +2235,81 @@ static struct perennis_toplevel *toplevel_from_xdg(
 
 /* Build the titlebar nodes. They start disabled — a window only gets a bar once
  * its xdg-decoration object asks for one. */
-static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
-	toplevel->titlebar = wlr_scene_tree_create(toplevel->scene_tree);
-	toplevel->titlebar_bar = wlr_scene_rect_create(toplevel->titlebar,
-		0, TITLEBAR_H, titlebar_color);
+/* 타이틀바 텍스처 버퍼를 서버 차원에서 한 번 만들어 모든 창이 공유한다.
+ * bar: 바 그라디언트(타일링), traffic: 구면 버튼 3개, glyph: 호버 글리프 3개.
+ * 만들지 못하면 NULL — 그때는 텍스처 없는 창이 나온다(재기능 저하일 뿐). */
+struct titlebar_textures {
+	struct wlr_buffer *bar;
+	struct wlr_buffer *traffic[3];
+	struct wlr_buffer *glyph[3];
+};
+
+static struct titlebar_textures titlebar_textures_create(void) {
+	struct titlebar_textures t = {0};
+	t.bar = loading_pixel_buffer_create(titlebar_WIDTH, titlebar_HEIGHT,
+		titlebar_PIXELS, (size_t)titlebar_WIDTH * 4);
+	struct {
+		const unsigned char *px; int w; int h;
+	} b[3] = {
+		{traffic_close_PIXELS, traffic_close_WIDTH, traffic_close_HEIGHT},
+		{traffic_minimize_PIXELS, traffic_minimize_WIDTH, traffic_minimize_HEIGHT},
+		{traffic_maximize_PIXELS, traffic_maximize_WIDTH, traffic_maximize_HEIGHT},
+	};
+	struct {
+		const unsigned char *px; int w; int h;
+	} g[3] = {
+		{glyph_close_PIXELS, glyph_close_WIDTH, glyph_close_HEIGHT},
+		{glyph_minimize_PIXELS, glyph_minimize_WIDTH, glyph_minimize_HEIGHT},
+		{glyph_maximize_PIXELS, glyph_maximize_WIDTH, glyph_maximize_HEIGHT},
+	};
 	for (int i = 0; i < 3; i++) {
-		struct wlr_scene_rect *button = wlr_scene_rect_create(toplevel->titlebar,
-			TITLEBAR_BTN, TITLEBAR_BTN, titlebar_button_colors[i]);
-		/* 지름의 절반을 반경으로 주면 원이 된다 (scenefx가 안티에일리어싱까지
-		 * 해준다). 정사각형 rect를 그대로 두면 macOS 트래픽 라이트와 달라진다. */
-		wlr_scene_rect_set_corner_radius(button, TITLEBAR_BTN / 2);
+		t.traffic[i] = loading_pixel_buffer_create(b[i].w, b[i].h, b[i].px,
+			(size_t)b[i].w * 4);
+		t.glyph[i] = loading_pixel_buffer_create(g[i].w, g[i].h, g[i].px,
+			(size_t)g[i].w * 4);
+	}
+	return t;
+}
+
+static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
+	/* 서버 공유 텍스처를 첫 데코레이션 창에서 만든다(지연 생성). */
+	static struct titlebar_textures tt;
+	static bool tt_init = false;
+	if (!tt_init) {
+		tt = titlebar_textures_create();
+		tt_init = true;
+	}
+	toplevel->titlebar = wlr_scene_tree_create(toplevel->scene_tree);
+	toplevel->titlebar_bar = wlr_scene_buffer_create(toplevel->titlebar, tt.bar);
+	/* 바 그라디언트는 세로로만 변한다(가로는 균일). 가로 1px 슬라이스를
+	 * 잡아 dest 크기로 창 폭만큼 늘리면 세로 그라디언트가 유지된다. */
+	{
+		struct wlr_fbox src = {0, 0, 1, titlebar_HEIGHT};
+		wlr_scene_buffer_set_source_box(toplevel->titlebar_bar, &src);
+	}
+	for (int i = 0; i < 3; i++) {
+		struct wlr_scene_buffer *button =
+			wlr_scene_buffer_create(toplevel->titlebar, tt.traffic[i]);
+		/* 버튼 텍스처는 이미 원형(구면)이라 반경 불필요. */
 		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
 			TITLEBAR_BTN_TOP);
+		toplevel->traffic[i] = button;
+		/* 호버 글리프 — 처음엔 숨김. */
+		struct wlr_scene_buffer *glyph =
+			wlr_scene_buffer_create(toplevel->titlebar, tt.glyph[i]);
+		wlr_scene_node_set_position(&glyph->node, titlebar_button_x(i),
+			TITLEBAR_BTN_TOP);
+		wlr_scene_node_set_enabled(&glyph->node, false);
+		toplevel->glyph[i] = glyph;
 	}
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, false);
+}
+
+/* 바 그라디언트를 창의 현재 폭에 맞춘다. 세로 1px 슬라이스(source_box)를
+ * dest 크기로 늘려 세로 그라디언트를 유지하며 창 폭을 채운다. */
+static void titlebar_bar_resize(struct perennis_toplevel *toplevel) {
+	int width = toplevel->xdg_toplevel->base->geometry.width;
+	wlr_scene_buffer_set_dest_size(toplevel->titlebar_bar, width, TITLEBAR_H);
 }
 
 /* Show or hide the titlebar. The client is never resized for this: the bar sits
@@ -2240,6 +2321,7 @@ static void toplevel_set_titlebar(struct perennis_toplevel *toplevel, bool shown
 	}
 	toplevel->titlebar_height = shown ? TITLEBAR_H : 0;
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, shown);
+	titlebar_bar_resize(toplevel);
 	wlr_scene_node_set_position(&toplevel->surface_tree->node, 0,
 		toplevel->titlebar_height);
 	/* Who carries the window's top curve has just changed. */

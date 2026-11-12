@@ -16,6 +16,7 @@
 | `analyze.py` | 색 경계 스캔 — 버튼·바 경계, 크기, 색 전이 지점을 쫓는다 |
 | `bmp2png.py` | BMP→PNG. **헤더의 bfOffBits가 14로 잘못 적혀 있어도** 파일 끝에서 읽어 올바르게 변환 |
 | `dock_measure.py` | 색 구분(중성 어두움/채도 있음)으로 독 영역·간격을 자동 측정. 실측 스크립트의 **패턴 예시** |
+| `gen_titlebar_assets.py` | M8 타이틀바 자산 생성 — 실측값으로 raw RGBA C 헤더 구움 (`compositor/src/titlebar-assets.h`) |
 
 ## 사용법
 

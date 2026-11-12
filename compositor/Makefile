@@ -43,7 +43,7 @@ perennis-session-protocol.c: protocol/perennis-session-v1.xml
 
 src/perennis.o: src/perennis.c wlr-layer-shell-unstable-v1-protocol.h \
 		appmenu-server-protocol.h perennis-appmenu-server-protocol.h \
-		perennis-session-server-protocol.h
+		perennis-session-server-protocol.h src/titlebar-assets.h
 	$(CC) -c $< -g -Werror $(CFLAGS) -I. -DWLR_USE_UNSTABLE -o $@
 
 appmenu-protocol.o: appmenu-protocol.c appmenu-server-protocol.h
