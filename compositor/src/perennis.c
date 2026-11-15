@@ -789,9 +789,6 @@ static struct perennis_toplevel *toplevel_at_window(struct perennis_server *serv
 	return NULL;
 }
 
-/* 커서가 데코레이션 창의 어느 버튼 위인지에 따라 글리프(×/−/▢)를 켜고
- }
-
 /* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
 static uint32_t toplevel_resize_edges(struct perennis_toplevel *toplevel,
 		double lx, double ly) {
