@@ -1,47 +1,36 @@
 #!/usr/bin/env python3
-"""M8 타이틀바 자산 생성 — macOS 신호등 버튼을 SVG 실측값으로 렌더.
+"""M8 타이틀바 자산 생성 — 레퍼런스 traffic light buttons.png의 원을 잘라 12px로.
 
-WhiteSur-gtk-theme의 titlebutton SVGs(src/assets/metacity-1/titlebuttons-Light)
-에서 실측한 macOS 신호등 원형: 각 버튼은 2겹 원(바깥 어두운 원 + 안쪽 밝은
-원)으로 구면을 이룬다. 색·반지름 비율을 그 SVG에서 가져와 12px로
-안티앨리어싱(서브픽셀 커버리지)해서 계단 없이 그린다.
+사용자 요청: 버튼은 '그리지 말고 이미지를 원형으로 잘라 삽입'한다.
+레퍼런스(new-ref-11-2/traffic light buttons.png)의 위 밴드(호버 안 된 기본
+버튼) 원 3개를 원형 크롭해 12x12로 영역-평균 축소한다. 원 밖은 알파 0.
+배경이 투명이라 사각형이 안 보인다.
 
-호버 글리프(×/−/▢)도 같은 SVG의 hover 파트를 참고하되, 여기서는 작은 점/선
-으로 단순 대칭 렌더한다(12px에선 곡선 세부가 안 보이므로).
+호버 글리프(×/−/▢)는 레퍼런스(호버 전)에 없어 작은 점/선으로 렌더.
+바는 단색 회색.
 
-표준 라이브러리만 쓴다. 출력: compositor/src/titlebar-assets.h
+표준 라이브러리만 쓴다.
 """
-import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from crop import read_png  # noqa: E402
 
 BTN = 12
 BAR_H = 22
 BAR_W = 64
 
-# SVG 실측 (titlebuttons-Light) — (겉바닥 어두운 색, 안쪽 밝은 색)
-# SVG: close #cb4e43/#fe6254, min #caa124/#fdc92d, max #20a932/#28d33f
-# 바깥 원 반지름 3.866, 안쪽 원 반지름 3.590 (16px 아트보드)
-# 우리 12px 버튼: 반지름 6, 안쪽은 같은 비율 (6 * 3.59/3.866 ≈ 5.57)
-BUTTONS = {
-    'close':    ('#cb4e43', '#fe6254'),
-    'minimize': ('#caa124', '#fdc92d'),
-    'maximize': ('#20a932', '#28d33f'),
+# 레퍼런스 큰 원 (중심, 반지름) — 위밴드 기본 버튼 실측
+REF = "/home/ubuntu/refs/mojave/screenshots/new-ref-11-2/traffic light buttons.png"
+CIRCLES = {
+    'close':    (116.0, 116.0, 114.0),
+    'minimize': (402.0, 116.0, 114.0),
+    'maximize': (684.0, 116.0, 114.0),
 }
-OUTER_R = BTN / 2          # 6
-# 안쪽(밝은) 원 반지름. macOS 신호등은 테두리(어두운)가 뚜렷히 보이므로
-# SVG 비율(0.93)보다 좀 더 안쪽으로 — 12px 버튼에서 ~4.5가 자연스럽다.
-INNER_R = 4.5
 
-BAR_COLOR = (0x40, 0x40, 0x40)   # 단색 회색
-GLYPH = (70, 70, 70)             # 호버 글리프 색 (BGRA로 저장)
-
-
-def rgb(c):
-    c = c.lstrip('#')
-    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+BAR_COLOR = (0x40, 0x40, 0x40)
+GLYPH = (70, 70, 70)
 
 
 def bgr(col):
@@ -49,27 +38,40 @@ def bgr(col):
     return (b, g, r)
 
 
-def make_button(cname, diam=BTN):
-    """2겹 원(바깥 어두움 + 안쪽 밝음) macOS 신호등. 안티앨리어싱."""
-    outer, inner = (rgb(x) for x in BUTTONS[cname])
-    w = h = diam
-    px = bytearray(w * h * 4)
-    cx = cy = (diam - 1) / 2   # 5.5
-    for y in range(h):
-        for x in range(w):
-            dist = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
-            if dist >= OUTER_R:
-                continue  # 원 밖, 알파 0
-            # 색: 안쪽 원이면 밝은 색, 그 밖(테두리)은 어두운 색
-            col = inner if dist <= INNER_R else outer
-            # 알파: 바깥 원 경계만 안티앨리어싱(안쪽은 아예 불투명)
-            alpha = 255
-            if dist > OUTER_R - 1.0:
-                alpha = int(255 * max(0.0, min(1.0, OUTER_R - dist)))
-            o = (y * w + x) * 4
-            px[o:o + 3] = bytes(bgr(col))
-            px[o + 3] = alpha
-    return w, h, px
+def sample_circle(source, cx, cy, r, diam=BTN):
+    """큰 원을 diam x diam 으로 영역-평균 축소. 원 밖 알파 0."""
+    w, h, ch, data = source
+    st = w * ch
+    out = bytearray(diam * diam * 4)
+    # 각 목표 픽셀에 대응하는 소스 원 영역의 사각형을 평균
+    scale = (2 * r) / diam   # 소스 원 지름 / 목표 픽셀
+    R2 = r * r
+    for j in range(diam):
+        for i in range(diam):
+            # 목표 픽셀 중심의 소스 좌표
+            sx = cx - r + (i + 0.5) * scale
+            sy = cy - r + (j + 0.5) * scale
+            o = (j * diam + i) * 4
+            # 목표 픽셀의 소스 영역 (scale x scale)
+            x0 = int(sx - scale / 2); x1 = int(sx + scale / 2)
+            y0 = int(sy - scale / 2); y1 = int(sy + scale / 2)
+            acc = [0, 0, 0, 0]; n = 0
+            for yy in range(y0, y1 + 1):
+                for xx in range(x0, x1 + 1):
+                    # 소스 원 안쪽만 (배경 제외)
+                    if (xx - cx) ** 2 + (yy - cy) ** 2 < R2:
+                        so = yy * st + xx * ch
+                        acc[0] += data[so]; acc[1] += data[so + 1]
+                        acc[2] += data[so + 2]; acc[3] += 255
+                        n += 1
+            if n == 0:
+                continue   # 원 밖, 알파 0
+            # 원 안쪽 픽셀 평균 → BGRA 저장
+            out[o] = acc[2] // n      # B
+            out[o + 1] = acc[1] // n  # G
+            out[o + 2] = acc[0] // n  # R
+            out[o + 3] = 255
+    return diam, diam, out
 
 
 def make_bar(h=BAR_H, w=BAR_W):
@@ -84,7 +86,7 @@ def make_bar(h=BAR_H, w=BAR_W):
 
 def draw_glyph(cname, w=BTN, h=BTN):
     px = bytearray(w * h * 4)
-    c = 5   # 중심 (5.5,5.5) — 5,6 대칭축
+    c = 5
     def put(x, y):
         if 0 <= x < w and 0 <= y < h:
             o = (y * w + x) * 4
@@ -92,21 +94,16 @@ def draw_glyph(cname, w=BTN, h=BTN):
             px[o + 3] = 255
     if cname == 'close':
         for i in range(-2, 3):
-            put(c + i, c + i)
-            put(c - i, c - i)
-            put(c + i, c - i)
-            put(c - i, c + i)
+            put(c + i, c + i); put(c - i, c - i)
+            put(c + i, c - i); put(c - i, c + i)
     elif cname == 'minimize':
         for x in range(3, 9):
-            put(x, 5)
-            put(x, 6)
+            put(x, 5); put(x, 6)
     elif cname == 'maximize':
         for x in range(4, 8):
-            put(x, 4)
-            put(x, 7)
+            put(x, 4); put(x, 7)
         for y in range(4, 8):
-            put(4, y)
-            put(7, y)
+            put(4, y); put(7, y)
     return px
 
 
@@ -129,11 +126,13 @@ def to_header(name, w, h, px, out):
 
 
 def main():
+    source = read_png(REF)
     out = []
     out.append("/* 생성 파일 — 손으로 고치지 않는다.")
     out.append(" * tools/pngcrop/gen_titlebar_assets.py로 구웠다.")
     out.append(" * DRM_FORMAT_ARGB8888, 리틀엔디언 메모리 순서(B, G, R, A).")
-    out.append(" * 버튼: WhiteSur titlebutton SVG 실측(2겹 원). 바: #404040 단색. */")
+    out.append(" * 버튼: refs/.../traffic light buttons.png 위밴드 원을 원형 크롭 축소.")
+    out.append(" * 바: #404040 단색. */")
     out.append("")
     out.append("#ifndef TITLEBAR_ASSETS_H")
     out.append("#define TITLEBAR_ASSETS_H")
@@ -142,7 +141,8 @@ def main():
     to_header('titlebar', *make_bar(), out)
 
     for cname in ('close', 'minimize', 'maximize'):
-        to_header(f'traffic_{cname}', *make_button(cname), out)
+        cx, cy, r = CIRCLES[cname]
+        to_header(f'traffic_{cname}', *sample_circle(source, cx, cy, r), out)
 
     for cname in ('close', 'minimize', 'maximize'):
         to_header(f'glyph_{cname}', BTN, BTN, draw_glyph(cname), out)
