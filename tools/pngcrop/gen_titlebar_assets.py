@@ -47,12 +47,18 @@ def sample_circle(source, cx, cy, r, diam=BTN):
     # 각 목표 픽셀에 대응하는 소스 원 영역의 사각형을 평균
     scale = (2 * r) / diam   # 소스 원 지름 / 목표 픽셀
     R2 = r * r
+    # 타겟 원 마스크: 픽셀 중심 (i+0.5,j+0.5) 기준 반지름을 살짝 줄여 모서리를
+    # 깎아 더 원형에 가깝게(굴곡). 이 안에 있을 때만 불투명.
+    tcx = (diam - 1) / 2
+    tR2 = (diam / 2 - 0.3) ** 2
     for j in range(diam):
         for i in range(diam):
+            o = (j * diam + i) * 4
+            if (i + 0.5 - tcx) ** 2 + (j + 0.5 - tcx) ** 2 >= tR2:
+                continue   # 타겟 원 밖(모서리) → 알파 0
             # 목표 픽셀 중심의 소스 좌표
             sx = cx - r + (i + 0.5) * scale
             sy = cy - r + (j + 0.5) * scale
-            o = (j * diam + i) * 4
             # 목표 픽셀의 소스 영역 (scale x scale)
             x0 = int(sx - scale / 2); x1 = int(sx + scale / 2)
             y0 = int(sy - scale / 2); y1 = int(sy + scale / 2)
