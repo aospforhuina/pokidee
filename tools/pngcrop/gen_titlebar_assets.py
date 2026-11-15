@@ -1,40 +1,42 @@
 #!/usr/bin/env python3
-"""M8 타이틀바 자산 생성 — 레퍼런스 buttons.png에서 버튼 픽셀을 그대로 추출.
+"""M8 타이틀바 자산 생성 — macOS 신호등 버튼을 SVG 실측값으로 렌더.
 
-프로그램으로 그라디언트를 근사하지 않고, 사용자가 제공한 레퍼런스 버튼
-클로즈업(buttons.png)에서 원형 마스크를 씌워 버튼 3개를 그대로 C 헤더로
-구운다. 이러면 계단·음영 문제가 없다(원본 픽셀이니).
+WhiteSur-gtk-theme의 titlebutton SVGs(src/assets/metacity-1/titlebuttons-Light)
+에서 실측한 macOS 신호등 원형: 각 버튼은 2겹 원(바깥 어두운 원 + 안쪽 밝은
+원)으로 구면을 이룬다. 색·반지름 비율을 그 SVG에서 가져와 12px로
+안티앨리어싱(서브픽셀 커버리지)해서 계단 없이 그린다.
 
-버튼 좌표 (buttons.png 58x22 실측):
-  닫기(빨강)  x 3..14,  y 6..17   중심 (8.5, 11.5)
-  최소(노랑)  x 23..34, y 6..17   중심 (28.5,11.5)
-  최대(초록)  x 43..54, y 6..17   중심 (48.5,11.5)
-각 지름 12, 원 밖(타이틀바 배경 #404040)은 알파 0으로 떼어낸다.
+호버 글리프(×/−/▢)도 같은 SVG의 hover 파트를 참고하되, 여기서는 작은 점/선
+으로 단순 대칭 렌더한다(12px에선 곡선 세부가 안 보이므로).
 
-호버 글리프(×/−/▢)는 레퍼런스(호버 전)에 없어, 여기서는 SVG 없이 점/선으로
-그린다 (기존 방식 유지). 바는 중간톤 회색 단색.
-
-표준 라이브러리만 쓴다.
+표준 라이브러리만 쓴다. 출력: compositor/src/titlebar-assets.h
 """
 import math
-import sys
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from crop import read_png  # noqa: E402
 
 BTN = 12
 BAR_H = 22
 BAR_W = 64
 
-# 레퍼런스 버튼 클로즈업 — 소스 크기/좌표
-REF = "/home/ubuntu/refs/mojave/screenshots/new-ref-11-2/buttons.png"
-BTN_BOX = {
-    # name: (x0, y0, cx, cy)
-    'close':    (3, 6, 8.5, 11.5),
-    'minimize': (23, 6, 28.5, 11.5),
-    'maximize': (43, 6, 48.5, 11.5),
+# SVG 실측 (titlebuttons-Light) — (겉바닥 어두운 색, 안쪽 밝은 색)
+# SVG: close #cb4e43/#fe6254, min #caa124/#fdc92d, max #20a932/#28d33f
+# 바깥 원 반지름 3.866, 안쪽 원 반지름 3.590 (16px 아트보드)
+# 우리 12px 버튼: 반지름 6, 안쪽은 같은 비율 (6 * 3.59/3.866 ≈ 5.57)
+BUTTONS = {
+    'close':    ('#cb4e43', '#fe6254'),
+    'minimize': ('#caa124', '#fdc92d'),
+    'maximize': ('#20a932', '#28d33f'),
 }
+OUTER_R = BTN / 2          # 6
+# 안쪽(밝은) 원 반지름. macOS 신호등은 테두리(어두운)가 뚜렷히 보이므로
+# SVG 비율(0.93)보다 좀 더 안쪽으로 — 12px 버튼에서 ~4.5가 자연스럽다.
+INNER_R = 4.5
+
+BAR_COLOR = (0x40, 0x40, 0x40)   # 단색 회색
+GLYPH = (70, 70, 70)             # 호버 글리프 색 (BGRA로 저장)
 
 
 def rgb(c):
@@ -47,33 +49,27 @@ def bgr(col):
     return (b, g, r)
 
 
-BAR_COLOR = rgb('#404040')   # 레퍼런스 타이틀바 배경 실측
-GLYPH = bgr((70, 70, 70))
-
-
-def extract_button(source, x0, y0, cx, cy):
-    """buttons.png 픽셀을 원형 마스크로 잘라 12x12 raw RGBA(BGRA)로."""
-    w, h, ch, data = source
-    st = w * ch
-    diam = BTN
-    out = bytearray(diam * diam * 4)
-    r = diam / 2
-    for j in range(diam):
-        for i in range(diam):
-            sx, sy = x0 + i, y0 + j
-            dist = math.hypot((sx + 0.5) - cx, (sy + 0.5) - cy)
-            o = (j * diam + i) * 4
-            if dist >= r:
-                out[o + 3] = 0          # 원 밖 투명
-                continue
-            so = sy * st + sx * ch
-            r_, g_, b_ = data[so], data[so + 1], data[so + 2]
-            # BGRA 저장 (loading_pixel_buffer_create가 B,G,R,A로 읽는다)
-            out[o] = b_
-            out[o + 1] = g_
-            out[o + 2] = r_
-            out[o + 3] = 255
-    return diam, diam, out
+def make_button(cname, diam=BTN):
+    """2겹 원(바깥 어두움 + 안쪽 밝음) macOS 신호등. 안티앨리어싱."""
+    outer, inner = (rgb(x) for x in BUTTONS[cname])
+    w = h = diam
+    px = bytearray(w * h * 4)
+    cx = cy = (diam - 1) / 2   # 5.5
+    for y in range(h):
+        for x in range(w):
+            dist = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            if dist >= OUTER_R:
+                continue  # 원 밖, 알파 0
+            # 색: 안쪽 원이면 밝은 색, 그 밖(테두리)은 어두운 색
+            col = inner if dist <= INNER_R else outer
+            # 알파: 바깥 원 경계만 안티앨리어싱(안쪽은 아예 불투명)
+            alpha = 255
+            if dist > OUTER_R - 1.0:
+                alpha = int(255 * max(0.0, min(1.0, OUTER_R - dist)))
+            o = (y * w + x) * 4
+            px[o:o + 3] = bytes(bgr(col))
+            px[o + 3] = alpha
+    return w, h, px
 
 
 def make_bar(h=BAR_H, w=BAR_W):
@@ -88,11 +84,11 @@ def make_bar(h=BAR_H, w=BAR_W):
 
 def draw_glyph(cname, w=BTN, h=BTN):
     px = bytearray(w * h * 4)
-    c = 5   # 중심 (5.5,5.5) — 5,6 둘 다 대칭축
+    c = 5   # 중심 (5.5,5.5) — 5,6 대칭축
     def put(x, y):
         if 0 <= x < w and 0 <= y < h:
             o = (y * w + x) * 4
-            px[o:o + 3] = bytes(GLYPH)
+            px[o:o + 3] = bytes(bgr(GLYPH))
             px[o + 3] = 255
     if cname == 'close':
         for i in range(-2, 3):
@@ -133,13 +129,11 @@ def to_header(name, w, h, px, out):
 
 
 def main():
-    source = read_png(REF)
     out = []
     out.append("/* 생성 파일 — 손으로 고치지 않는다.")
     out.append(" * tools/pngcrop/gen_titlebar_assets.py로 구웠다.")
     out.append(" * DRM_FORMAT_ARGB8888, 리틀엔디언 메모리 순서(B, G, R, A).")
-    out.append(" * 버튼: refs/mojave/screenshots/new-ref-11-2/buttons.png에서 원형 추출.")
-    out.append(" * 바: 단색 #404040. 호버 글리프는 점/선. */")
+    out.append(" * 버튼: WhiteSur titlebutton SVG 실측(2겹 원). 바: #404040 단색. */")
     out.append("")
     out.append("#ifndef TITLEBAR_ASSETS_H")
     out.append("#define TITLEBAR_ASSETS_H")
@@ -148,8 +142,7 @@ def main():
     to_header('titlebar', *make_bar(), out)
 
     for cname in ('close', 'minimize', 'maximize'):
-        x0, y0, cx, cy = BTN_BOX[cname]
-        to_header(f'traffic_{cname}', *extract_button(source, x0, y0, cx, cy), out)
+        to_header(f'traffic_{cname}', *make_button(cname), out)
 
     for cname in ('close', 'minimize', 'maximize'):
         to_header(f'glyph_{cname}', BTN, BTN, draw_glyph(cname), out)
