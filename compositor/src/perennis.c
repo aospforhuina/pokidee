@@ -190,6 +190,8 @@ struct perennis_toplevel {
 	struct wlr_scene_buffer *titlebar_bar;
 	/* 트래픽 라이트 3개 (닫기/최소/최대) — 레퍼런스 이미지 텍스처. */
 	struct wlr_scene_buffer *traffic[3];
+	/* 호버 시의 버튼 이미지. 기본은 숨기고, 커서가 그 버튼 위일 때만 켠다. */
+	struct wlr_scene_buffer *traffic_hover[3];
 	int titlebar_height; /* 0 when the client draws its own decorations */
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
@@ -757,6 +759,29 @@ static int titlebar_button_at(struct perennis_toplevel *toplevel, double lx) {
 	return -1;
 }
 
+/* 커서가 데코레이션 창의 어느 버튼 위이면 그 버튼을 호버 이미지로 바꾸고,
+ * 나머지 전 창의 호버 버튼은 평소 이미지로 되돌린다. macOS처럼 버튼 위에
+ * 올리면 버튼이 호버 모양으로 바뀐다. */
+static void titlebar_update_hover(struct perennis_server *server) {
+	int hovered = -1;
+	struct perennis_toplevel *window = toplevel_at_window(server,
+			server->cursor->x, server->cursor->y);
+	if (window != NULL && window->titlebar_height != 0) {
+		hovered = titlebar_button_at(window, server->cursor->x);
+	}
+	struct perennis_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->titlebar_height == 0) {
+			continue;
+		}
+		for (int i = 0; i < 3; i++) {
+			bool is_hover = (toplevel == window && i == hovered);
+			wlr_scene_node_set_enabled(&toplevel->traffic[i]->node, !is_hover);
+			wlr_scene_node_set_enabled(&toplevel->traffic_hover[i]->node, is_hover);
+		}
+	}
+}
+
 /* How far inside the window an edge grabs, in logical pixels. */
 #define RESIZE_GRIP 6
 
@@ -907,6 +932,9 @@ static void process_cursor_motion(struct perennis_server *server, uint32_t time)
 		process_cursor_resize(server);
 		return;
 	}
+
+	/* 커서가 버튼 위인지에 따라 호버 이미지로 바꾼다. */
+	titlebar_update_hover(server);
 
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
@@ -2213,6 +2241,7 @@ static struct perennis_toplevel *toplevel_from_xdg(
 struct titlebar_textures {
 	struct wlr_buffer *bar;
 	struct wlr_buffer *traffic[3];
+	struct wlr_buffer *traffic_hover[3];
 };
 
 static struct titlebar_textures titlebar_textures_create(void) {
@@ -2226,9 +2255,18 @@ static struct titlebar_textures titlebar_textures_create(void) {
 		{traffic_minimize_PIXELS, traffic_minimize_WIDTH, traffic_minimize_HEIGHT},
 		{traffic_maximize_PIXELS, traffic_maximize_WIDTH, traffic_maximize_HEIGHT},
 	};
+	struct {
+		const unsigned char *px; int w; int h;
+	} bh[3] = {
+		{traffic_close_hover_PIXELS, traffic_close_hover_WIDTH, traffic_close_hover_HEIGHT},
+		{traffic_minimize_hover_PIXELS, traffic_minimize_hover_WIDTH, traffic_minimize_hover_HEIGHT},
+		{traffic_maximize_hover_PIXELS, traffic_maximize_hover_WIDTH, traffic_maximize_hover_HEIGHT},
+	};
 	for (int i = 0; i < 3; i++) {
 		t.traffic[i] = loading_pixel_buffer_create(b[i].w, b[i].h, b[i].px,
 			(size_t)b[i].w * 4);
+		t.traffic_hover[i] = loading_pixel_buffer_create(bh[i].w, bh[i].h, bh[i].px,
+			(size_t)bh[i].w * 4);
 	}
 	return t;
 }
@@ -2256,6 +2294,13 @@ static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
 		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
 			TITLEBAR_BTN_TOP);
 		toplevel->traffic[i] = button;
+		/* 호버용 버튼 이미지 — 처음엔 숨김. 호버 시 이걸로 바꾼다. */
+		struct wlr_scene_buffer *hover =
+			wlr_scene_buffer_create(toplevel->titlebar, tt.traffic_hover[i]);
+		wlr_scene_node_set_position(&hover->node, titlebar_button_x(i),
+			TITLEBAR_BTN_TOP);
+		wlr_scene_node_set_enabled(&hover->node, false);
+		toplevel->traffic_hover[i] = hover;
 	}
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, false);
 }

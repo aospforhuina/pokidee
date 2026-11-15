@@ -21,13 +21,15 @@ BTN = 12
 BAR_H = 22
 BAR_W = 64
 
-# 레퍼런스 큰 원 (중심, 반지름) — 위밴드 기본 버튼 실측
+# 레퍼런스 큰 원 (중심, 반지름) — traffic light buttons.png 실측
+# 위 밴드 = 호버 안 된 기본 버튼, 아래 밴드 = 호버된 버튼.
 REF = "/home/ubuntu/refs/mojave/screenshots/new-ref-11-2/traffic light buttons.png"
 CIRCLES = {
-    'close':    (116.0, 116.0, 114.0),
-    'minimize': (402.0, 116.0, 114.0),
-    'maximize': (684.0, 116.0, 114.0),
+    #        close              minimize           maximize
+    'base':  ((116.0, 116.0, 114.0), (402.0, 116.0, 114.0), (684.0, 116.0, 114.0)),
+    'hover': ((114.0, 410.0, 115.0), (400.0, 410.0, 114.0), (684.0, 410.0, 114.0)),
 }
+ORDER = ('close', 'minimize', 'maximize')
 
 BAR_COLOR = (0x40, 0x40, 0x40)
 
@@ -116,9 +118,13 @@ def main():
 
     to_header('titlebar', *make_bar(), out)
 
-    for cname in ('close', 'minimize', 'maximize'):
-        cx, cy, r = CIRCLES[cname]
+    # 기본(호버 전) 버튼 — traffic_*, 호버 시 — traffic_*_hover
+    for i, cname in enumerate(ORDER):
+        cx, cy, r = CIRCLES['base'][i]
         to_header(f'traffic_{cname}', *sample_circle(source, cx, cy, r), out)
+    for i, cname in enumerate(ORDER):
+        cx, cy, r = CIRCLES['hover'][i]
+        to_header(f'traffic_{cname}_hover', *sample_circle(source, cx, cy, r), out)
 
     out.append("#endif")
     print("\n".join(out))
