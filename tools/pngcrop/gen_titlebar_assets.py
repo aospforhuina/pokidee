@@ -39,8 +39,9 @@ def bgr(col):
     return (b, g, r)
 
 
-# 글리프 색 — macOS는 밝은 트래픽 라이트 위에 진한(어두운) 기호를 쓴다.
-GLYPH = bgr((0, 0, 0))  # 검정 글리프
+# 글리프 색 — 밝은 트래픽 라이트 위 검정 기호가 "진하다"고 해, 완전 검정보다
+# 덜 진한 짙은 회색으로 (대비는 유지). BGRA 저장.
+GLYPH = bgr((70, 70, 70))
 
 
 def make_button(cname, diam=BTN):
@@ -74,35 +75,38 @@ def make_bar(h=BAR_H, w=BAR_W):
 
 
 def draw_glyph(cname, w=BTN, h=BTN):
-    """버튼 크기 스프라이트에 글리프(×/−/▢)를 흰색으로 그린다."""
+    """버튼 크기 스프라이트에 글리프(×/−/▢)를 버튼 원 중심에 정확히 대칭으로
+    그린다. 지름 12(원 중심 5.5,5.5)라 짝수 폭 — 중심을 (5,5)·(6,6) 둘 다
+    대칭 축으로 삼아 1px 치우침이 없게 한다."""
     px = bytearray(w * h * 4)
-    cx = w // 2
-    cy = h // 2
     def put(x, y):
         if 0 <= x < w and 0 <= y < h:
             o = (y * w + x) * 4
             px[o:o + 3] = bytes(GLYPH)
             px[o + 3] = 255
+    # 중심 좌표 5.5 기준 — 5와 6이 모두 중심. 대칭으로만 그린다.
+    c = 5
     if cname == 'close':
-        # × — 대각선 십자, 2px 두께
-        for i in range(-3, 4):
-            put(cx + i, cy + i)
-            put(cx + i, cy - i)
-            put(cx + i + 1, cy + i)
-            put(cx + i + 1, cy - i)
+        # × — 두 대각선(↘↖ '＼', ↙↗ '／')을 중심 (5.5,5.5)로 8방향 대칭.
+        # 5와 6 양쪽에 그려 폭 2·두께 2로, 어느 쪽도 치우치지 않게.
+        for i in range(-2, 3):
+            put(c + i, c + i); put(c + i + 1, c + i + 1)      # ＼ ↘
+            put(c - i, c - i); put(c - i - 1, c - i - 1)      # ＼ ↖
+            put(c + i, c - i); put(c + i + 1, c - i - 1)      # ／ ↙
+            put(c - i, c + i); put(c - i - 1, c + i + 1)      # ／ ↗
     elif cname == 'minimize':
-        # − — 가로 막대, y=cy, 2px
-        for x in range(cx - 4, cx + 5):
-            put(x, cy)
-            put(x, cy + 1)
+        # − — 가로 막대, 중심 y=5.5(x: 5,6). 폭 6, 대칭.
+        for x in range(3, 9):
+            put(x, 5)
+            put(x, 6)
     elif cname == 'maximize':
-        # ▢ — 정사각형 테두리 (다이아몬드는 macOS 기본이지만 레퍼런스는 ▢)
-        for x in range(cx - 3, cx + 4):
-            put(x, cy - 3)
-            put(x, cy + 3)
-        for y in range(cy - 2, cy + 3):
-            put(cx - 3, y)
-            put(cx + 3, y)
+        # ▢ — 정사각형 테두리, 중심 (5.5,5.5). 4x4 박스(x 4..7), 좌우·상하 대칭.
+        for x in range(4, 8):
+            put(x, 4)
+            put(x, 7)
+        for y in range(4, 8):
+            put(4, y)
+            put(7, y)
     return px
 
 
