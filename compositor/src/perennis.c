@@ -759,29 +759,6 @@ static int titlebar_button_at(struct perennis_toplevel *toplevel, double lx) {
 	return -1;
 }
 
-/* 커서가 데코레이션 창의 어느 버튼 위이면 그 버튼을 호버 이미지로 바꾸고,
- * 나머지 전 창의 호버 버튼은 평소 이미지로 되돌린다. macOS처럼 버튼 위에
- * 올리면 버튼이 호버 모양으로 바뀐다. */
-static void titlebar_update_hover(struct perennis_server *server) {
-	int hovered = -1;
-	struct perennis_toplevel *window = toplevel_at_window(server,
-			server->cursor->x, server->cursor->y);
-	if (window != NULL && window->titlebar_height != 0) {
-		hovered = titlebar_button_at(window, server->cursor->x);
-	}
-	struct perennis_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->titlebar_height == 0) {
-			continue;
-		}
-		for (int i = 0; i < 3; i++) {
-			bool is_hover = (toplevel == window && i == hovered);
-			wlr_scene_node_set_enabled(&toplevel->traffic[i]->node, !is_hover);
-			wlr_scene_node_set_enabled(&toplevel->traffic_hover[i]->node, is_hover);
-		}
-	}
-}
-
 /* How far inside the window an edge grabs, in logical pixels. */
 #define RESIZE_GRIP 6
 
@@ -812,6 +789,29 @@ static struct perennis_toplevel *toplevel_at_window(struct perennis_server *serv
 		}
 	}
 	return NULL;
+}
+
+/* 커서가 데코레이션 창의 어느 버튼 위이면 그 버튼을 호버 이미지로 바꾸고,
+ * 나머지 전 창의 호버 버튼은 평소 이미지로 되돌린다. macOS처럼 버튼 위에
+ * 올리면 버튼이 호버 모양으로 바뀐다. */
+static void titlebar_update_hover(struct perennis_server *server) {
+	int hovered = -1;
+	struct perennis_toplevel *window = toplevel_at_window(server,
+			server->cursor->x, server->cursor->y);
+	if (window != NULL && window->titlebar_height != 0) {
+		hovered = titlebar_button_at(window, server->cursor->x);
+	}
+	struct perennis_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->titlebar_height == 0) {
+			continue;
+		}
+		for (int i = 0; i < 3; i++) {
+			bool is_hover = (toplevel == window && i == hovered);
+			wlr_scene_node_set_enabled(&toplevel->traffic[i]->node, !is_hover);
+			wlr_scene_node_set_enabled(&toplevel->traffic_hover[i]->node, is_hover);
+		}
+	}
 }
 
 /* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
