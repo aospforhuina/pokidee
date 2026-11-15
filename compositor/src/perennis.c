@@ -1687,7 +1687,7 @@ static void toplevel_apply_corners(struct perennis_toplevel *toplevel) {
 		.height = clip.height,
 	};
 	apply_corners_to_buffers(surface_node, &window, radius, top);
-	wlr_scene_rect_set_corner_radii(toplevel->titlebar_bar,
+	wlr_scene_buffer_set_corner_radii(toplevel->titlebar_bar,
 		(struct fx_corner_radii){.top_left = radius, .top_right = radius});
 }
 
