@@ -11,18 +11,9 @@ macOS Mojave 다크 타이틀바를, 로딩-스타(loading-star.h)처럼 raw RGB
 import math
 import struct
 
-WIDTH = 32            # 버튼/바 스프라이트 공통 폭 (바는 가로로 타일)
 BTN = 12              # 버튼 지름 (실측)
 BAR_H = 22            # 타이틀바 높이
 BAR_W = 64            # 바 그라디언트 스프라이트 폭 (시작 단위)
-
-
-def lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def clamp(v, lo=0, hi=255):
-    return max(lo, min(hi, int(v)))
 
 
 def rgb(c):
@@ -31,15 +22,15 @@ def rgb(c):
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
 
 
-# ── 실측값 ──
-# 버튼: 테두리 밝음 → 중심 어두움 구면 그라디언트
+# ── 실측값 (M8, 2026-11-12) — 단색 (그라디언트/구면 제거, 사용자 요청) ──
+# 버튼: 밝은 원색 단색 (닫기/최소/최대). macOS의 밝은 트래픽 라이트.
 COLORS = {
-    'close':    (rgb('#fc4e50'), rgb('#a8000f')),
-    'minimize': (rgb('#fec532'), rgb('#985602')),
-    'maximize': (rgb('#38d544'), rgb('#0c6801')),
+    'close':    rgb('#fc4e50'),
+    'minimize': rgb('#fec532'),
+    'maximize': rgb('#38d544'),
 }
-# 바: 상단선(라운드) → 상단 본체 → 하단
-BAR_GRAD = [rgb('#595959'), rgb('#414141'), rgb('#3c3c3c')]
+# 바: 중간톤 회색 단색 (그라디언트 제거)
+BAR_COLOR = rgb('#3f3f3f')
 # C 쪽 loading_pixel_buffer_create는 DRM_FORMAT_ARGB8888 리틀엔디언(B,G,R,A)로
 # 읽는다. 저장은 RGB지만 쓰기는 BGRA 순서로 해야 화면에 RGB가 맞게 나온다.
 def bgr(col):
@@ -53,8 +44,8 @@ GLYPH = bgr((0, 0, 0))  # 검정 글리프
 
 
 def make_button(cname, diam=BTN):
-    """지름 diam의 구면 그라디언트 버튼 → (w,h,rgba)"""
-    edge, center = COLORS[cname]
+    """지름 diam의 단색 원 버튼 (구면/그라디언트 제거) → (w,h,rgba)"""
+    color = COLORS[cname]
     w = h = diam
     px = bytearray(w * h * 4)
     cx = cy = (diam - 1) / 2
@@ -64,39 +55,17 @@ def make_button(cname, diam=BTN):
             dist = math.hypot(x - cx, y - cy)
             if dist > r:
                 continue  # 원 밖
-            # 구면: 중심(떨어진 0)은 어둡게, 가장자리는 밝게
-            # dist/r: 0(중심)..1(가장자리)
-            edge_amt = (dist / r) ** 1.6
-            # 가장자리도 반사로 약간 밝게, 구면 중앙 약간 하이라이트
-            col = lerp(center, edge, edge_amt)
             o = (y * w + x) * 4
-            px[o:o + 3] = bytes(bgr(col))
+            px[o:o + 3] = bytes(bgr(color))
             px[o + 3] = 255
     return w, h, px
 
 
 def make_bar(h=BAR_H, w=BAR_W):
-    """세로 그라디언트 바. 위(상단선)→본체 상단→하단"""
+    """단색 바 (그라디언트 제거). 중간톤 회색."""
     px = bytearray(w * h * 4)
+    col = BAR_COLOR
     for y in range(h):
-        # y=0: 상단선(가장 밝음), 짧게; 1..h-1 본체
-        if y < 1:
-            t = 0.0
-        else:
-            t = min(1.0, (y - 1) / max(1, (h - 2)))
-            if t < 0.35:
-                t = 0.5 * (t / 0.35)  # 상단 #414141 부근
-            else:
-                t = 0.5 + 0.5 * ((t - 0.35) / 0.65)
-        top = BAR_GRAD[0]
-        mid = BAR_GRAD[1]
-        bot = BAR_GRAD[2]
-        if y < 1:
-            col = top
-        elif t <= 0.5:
-            col = lerp(mid, top, t * 2)  # #414141→#595959 상단부
-        else:
-            col = lerp(mid, bot, (t - 0.5) * 2)  # #414141→#3c3c3c 하단부
         for x in range(w):
             o = (y * w + x) * 4
             px[o:o + 3] = bytes(bgr(col))

@@ -262,10 +262,11 @@ struct perennis_appmenu {
 #define TITLEBAR_H 22
 #define TITLEBAR_BTN 12
 #define TITLEBAR_BTN_GAP 8
-/* macOS 트래픽 라이트 배치 (M8 레퍼런스 real측, 2026-11-12). 창 경계에서
- * 왼쪽 8·위 5px — finder y=16 시작·버튼 y=21, terminal 창 x=75·버튼 x=84. */
+/* macOS 트래픽 라이트 배치 (M8 레퍼런스 실측, 2026-11-12). 창 왼쪽 경계에서
+ * 9px, 위에서 5px — finder·terminal 둘 다 일관. 버튼 세로 중앙이 타이틀바
+ * 중앙(zh 21)에 놓이도록 위 5 = (21-12)/2. */
 #define TITLEBAR_BTN_TOP 5
-#define TITLEBAR_BTN_MARGIN 8
+#define TITLEBAR_BTN_MARGIN 9
 
 /* 창 모서리 반경. 레퍼런스(new-ref-11-2/only-finder.png, 1920x1080 1x)의
  * Finder 창 왼쪽 위 모서리를 행마다 스캔해 얻은 값이다: 왼쪽 끝에서 안쪽으로
