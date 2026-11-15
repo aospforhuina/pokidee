@@ -260,12 +260,12 @@ struct perennis_appmenu {
  * shell's top bar height token (shell/Theme.qml theme.barHeight) so the two line
  * up visually. 22 is what macOS Mojave measures at 1x; change both together. */
 #define TITLEBAR_H 22
-#define TITLEBAR_BTN 12
+#define TITLEBAR_BTN 13
 #define TITLEBAR_BTN_GAP 8
 /* macOS 트래픽 라이트 배치 (M8 레퍼런스 실측, 2026-11-12). 창 왼쪽 경계에서
- * 9px, 위에서 5px — finder·terminal 둘 다 일관. 버튼 세로 중앙이 타이틀바
- * 중앙(zh 21)에 놓이도록 위 5 = (21-12)/2. */
-#define TITLEBAR_BTN_TOP 5
+ * 9px, 위에서 4px. 버튼(지름 13) 세로 중앙이 타이틀바(22) 중앙에 오도록
+ * 4 = (22-13)/2. */
+#define TITLEBAR_BTN_TOP 4
 #define TITLEBAR_BTN_MARGIN 9
 
 /* 창 모서리 반경. 레퍼런스(new-ref-11-2/only-finder.png, 1920x1080 1x)의
