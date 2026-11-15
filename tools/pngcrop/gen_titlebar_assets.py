@@ -40,8 +40,16 @@ COLORS = {
 }
 # 바: 상단선(라운드) → 상단 본체 → 하단
 BAR_GRAD = [rgb('#595959'), rgb('#414141'), rgb('#3c3c3c')]
-# 글리프 색 — macOS는 호버 시 버튼 위에 어두운/흰 기호. 어두운 창이므로 밝은 흰색.
-GLYPH = (255, 255, 255)
+# C 쪽 loading_pixel_buffer_create는 DRM_FORMAT_ARGB8888 리틀엔디언(B,G,R,A)로
+# 읽는다. 저장은 RGB지만 쓰기는 BGRA 순서로 해야 화면에 RGB가 맞게 나온다.
+def bgr(col):
+    """(r,g,b) → (b,g,r) — BGRA 메모리 순서로 저장하기 위함."""
+    r, g, b = col
+    return (b, g, r)
+
+
+# 글리프 색 — macOS는 밝은 트래픽 라이트 위에 진한(어두운) 기호를 쓴다.
+GLYPH = bgr((0, 0, 0))  # 검정 글리프
 
 
 def make_button(cname, diam=BTN):
@@ -62,7 +70,7 @@ def make_button(cname, diam=BTN):
             # 가장자리도 반사로 약간 밝게, 구면 중앙 약간 하이라이트
             col = lerp(center, edge, edge_amt)
             o = (y * w + x) * 4
-            px[o:o + 3] = bytes(col)
+            px[o:o + 3] = bytes(bgr(col))
             px[o + 3] = 255
     return w, h, px
 
@@ -91,7 +99,7 @@ def make_bar(h=BAR_H, w=BAR_W):
             col = lerp(mid, bot, (t - 0.5) * 2)  # #414141→#3c3c3c 하단부
         for x in range(w):
             o = (y * w + x) * 4
-            px[o:o + 3] = bytes(col)
+            px[o:o + 3] = bytes(bgr(col))
             px[o + 3] = 255
     return w, h, px
 
