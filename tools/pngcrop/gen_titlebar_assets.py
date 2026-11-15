@@ -52,8 +52,8 @@ def sample_circle(source, cx, cy, r, diam=BTN):
     # 중심은 diam/2(=6) — 픽셀 중앙 (i+0.5)와 함께 쓰면 i=0↔11이 ±5.5로
     # 대칭이 되어 원이 어느 쪽으로도 치우치지 않는다.
     tcx = diam / 2
-    # 완전 원(반지름 diam/2)보다 살짝 안쪽(0.5)으로 깎아 각을 없애 더 원형에.
-    tR2 = (diam / 2 - 0.5) ** 2
+    # 완전 원(반지름 diam/2)보다 살짝 안쪽(0.7)으로 깎아 각을 없애 더 원형에.
+    tR2 = (diam / 2 - 0.7) ** 2
     for j in range(diam):
         for i in range(diam):
             o = (j * diam + i) * 4
