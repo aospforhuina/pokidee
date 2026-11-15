@@ -22,12 +22,17 @@ def rgb(c):
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
 
 
-# ── 실측값 (M8, 2026-11-12) — 단색 (그라디언트/구면 제거, 사용자 요청) ──
-# 버튼: 밝은 원색 단색 (닫기/최소/최대). macOS의 밝은 트래픽 라이트.
+# ── 실측값 (M8, buttons.png — 레퍼런스 버튼 클로즈업) ──
+# 버튼은 구면 그라디언트: 테두리=밝은 원색, 중심=어두운 색.
 COLORS = {
     'close':    rgb('#fc4e50'),
     'minimize': rgb('#fec532'),
     'maximize': rgb('#38d544'),
+}
+CENTER = {
+    'close':    rgb('#a8000f'),
+    'minimize': rgb('#985602'),
+    'maximize': rgb('#0c6801'),
 }
 # 바: 중간톤 회색 단색 (그라디언트 제거)
 BAR_COLOR = rgb('#3f3f3f')
@@ -45,8 +50,13 @@ GLYPH = bgr((70, 70, 70))
 
 
 def make_button(cname, diam=BTN):
-    """지름 diam의 단색 원 버튼 (구면/그라디언트 제거) → (w,h,rgba)"""
-    color = COLORS[cname]
+    """매끄러운 구면 그라디언트 원 버튼 (레퍼런스 실측: 테두리 밝음→중심 어두움).
+
+    12x12라 방사형 색을 연속적으로 계산해 거침(계단)을 줄인다. normalize된
+    원상대거리 d∈[0,1]에 대해 밝기 = 1 - d^1.6 대신 d-코사인 곡선으로
+    부드럽게. 원 밖은 알파 0."""
+    edge = COLORS[cname]       # 테두리 (밝은 원색)
+    center = CENTER[cname]     # 중심 (어두운 색)
     w = h = diam
     px = bytearray(w * h * 4)
     cx = cy = (diam - 1) / 2
@@ -54,10 +64,14 @@ def make_button(cname, diam=BTN):
     for y in range(h):
         for x in range(w):
             dist = math.hypot(x - cx, y - cy)
-            if dist > r:
-                continue  # 원 밖
+            if dist >= r:
+                continue  # 원 밖(알파 0)
+            t = dist / r                      # 0(중심)..1(가장자리)
+            # 코사인 가감: 중심부는 어둡게, 가장자리는 밝게, 중간은 매끄럽게.
+            k = (1 - math.cos(t * math.pi)) / 2   # 0(중심)→1(가장자리) 부드럽다
+            col = tuple(int(edge[i] * k + center[i] * (1 - k)) for i in range(3))
             o = (y * w + x) * 4
-            px[o:o + 3] = bytes(bgr(color))
+            px[o:o + 3] = bytes(bgr(col))
             px[o + 3] = 255
     return w, h, px
 
@@ -87,13 +101,13 @@ def draw_glyph(cname, w=BTN, h=BTN):
     # 중심 좌표 5.5 기준 — 5와 6이 모두 중심. 대칭으로만 그린다.
     c = 5
     if cname == 'close':
-        # × — 두 대각선(↘↖ '＼', ↙↗ '／')을 중심 (5.5,5.5)로 8방향 대칭.
-        # 5와 6 양쪽에 그려 폭 2·두께 2로, 어느 쪽도 치우치지 않게.
+        # × — 두 대각선(＼,／). 중심 (5.5,5.5) 기준, 각 1px 두께.
+        # 실제 macOS 닫기 아이콘은 가느다란 × 이다.
         for i in range(-2, 3):
-            put(c + i, c + i); put(c + i + 1, c + i + 1)      # ＼ ↘
-            put(c - i, c - i); put(c - i - 1, c - i - 1)      # ＼ ↖
-            put(c + i, c - i); put(c + i + 1, c - i - 1)      # ／ ↙
-            put(c - i, c + i); put(c - i - 1, c + i + 1)      # ／ ↗
+            put(c + i, c + i)      # ＼ ↘
+            put(c - i, c - i)      # ＼ ↖
+            put(c + i, c - i)      # ／ ↙
+            put(c - i, c + i)      # ／ ↗
     elif cname == 'minimize':
         # − — 가로 막대, 중심 y=5.5(x: 5,6). 폭 6, 대칭.
         for x in range(3, 9):
