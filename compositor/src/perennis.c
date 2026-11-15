@@ -188,10 +188,8 @@ struct perennis_toplevel {
 	struct wlr_scene_tree *titlebar;
 	/* 바 그라디언트 텍스처 (활성 창의 #595959→#414141→#3c3c3c). */
 	struct wlr_scene_buffer *titlebar_bar;
-	/* 구면 그라디언트 트래픽 라이트 3개 (닫기/최소/최대). */
+	/* 트래픽 라이트 3개 (닫기/최소/최대) — 레퍼런스 이미지 텍스처. */
 	struct wlr_scene_buffer *traffic[3];
-	/* 호버 시 버튼 위에 나타나는 글리프(×/−/▢). 기본은 숨김. */
-	struct wlr_scene_buffer *glyph[3];
 	int titlebar_height; /* 0 when the client draws its own decorations */
 	bool maximized;
 	struct wlr_box saved; /* geometry to restore when unmaximizing */
@@ -792,27 +790,7 @@ static struct perennis_toplevel *toplevel_at_window(struct perennis_server *serv
 }
 
 /* 커서가 데코레이션 창의 어느 버튼 위인지에 따라 글리프(×/−/▢)를 켜고
- * 나머지는 끈다. macOS처럼 버튼에 호버할 때만 기호가 나타난다. */
-static void titlebar_update_hover(struct perennis_server *server) {
-	/* 커서 아래 창의 호버된 버튼을 찾아 그 창의 글리프만 켜고, 나머지 전
-	 * 창의 글리프는 끈다. 커서가 창을 벗어나면(위 창 없음) 전부 꺼야 한다. */
-	int hovered = -1;
-	struct perennis_toplevel *window = toplevel_at_window(server,
-			server->cursor->x, server->cursor->y);
-	if (window != NULL && window->titlebar_height != 0) {
-		hovered = titlebar_button_at(window, server->cursor->x);
-	}
-	struct perennis_toplevel *toplevel;
-	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->titlebar_height == 0) {
-			continue;
-		}
-		for (int i = 0; i < 3; i++) {
-			bool on = (toplevel == window && i == hovered);
-			wlr_scene_node_set_enabled(&toplevel->glyph[i]->node, on);
-		}
-	}
-}
+ }
 
 /* Which window edges the point grabs. WLR_EDGE_NONE in the middle. */
 static uint32_t toplevel_resize_edges(struct perennis_toplevel *toplevel,
@@ -932,10 +910,6 @@ static void process_cursor_motion(struct perennis_server *server, uint32_t time)
 		process_cursor_resize(server);
 		return;
 	}
-
-	/* macOS는 버튼에 호버할 때만 ×/−/▢ 글리프가 나타난다. 커서가 어느
-	 * 버튼 위인지에 따라 해당 글리프를 켜고 나머지는 끈다. */
-	titlebar_update_hover(server);
 
 	/* Otherwise, find the toplevel under the pointer and send the event along. */
 	double sx, sy;
@@ -2237,12 +2211,11 @@ static struct perennis_toplevel *toplevel_from_xdg(
 /* Build the titlebar nodes. They start disabled — a window only gets a bar once
  * its xdg-decoration object asks for one. */
 /* 타이틀바 텍스처 버퍼를 서버 차원에서 한 번 만들어 모든 창이 공유한다.
- * bar: 바 그라디언트(타일링), traffic: 구면 버튼 3개, glyph: 호버 글리프 3개.
+ * bar: 단색 바, traffic: 레퍼런스 이미지 버튼 3개.
  * 만들지 못하면 NULL — 그때는 텍스처 없는 창이 나온다(재기능 저하일 뿐). */
 struct titlebar_textures {
 	struct wlr_buffer *bar;
 	struct wlr_buffer *traffic[3];
-	struct wlr_buffer *glyph[3];
 };
 
 static struct titlebar_textures titlebar_textures_create(void) {
@@ -2256,18 +2229,9 @@ static struct titlebar_textures titlebar_textures_create(void) {
 		{traffic_minimize_PIXELS, traffic_minimize_WIDTH, traffic_minimize_HEIGHT},
 		{traffic_maximize_PIXELS, traffic_maximize_WIDTH, traffic_maximize_HEIGHT},
 	};
-	struct {
-		const unsigned char *px; int w; int h;
-	} g[3] = {
-		{glyph_close_PIXELS, glyph_close_WIDTH, glyph_close_HEIGHT},
-		{glyph_minimize_PIXELS, glyph_minimize_WIDTH, glyph_minimize_HEIGHT},
-		{glyph_maximize_PIXELS, glyph_maximize_WIDTH, glyph_maximize_HEIGHT},
-	};
 	for (int i = 0; i < 3; i++) {
 		t.traffic[i] = loading_pixel_buffer_create(b[i].w, b[i].h, b[i].px,
 			(size_t)b[i].w * 4);
-		t.glyph[i] = loading_pixel_buffer_create(g[i].w, g[i].h, g[i].px,
-			(size_t)g[i].w * 4);
 	}
 	return t;
 }
@@ -2291,17 +2255,10 @@ static void toplevel_titlebar_create(struct perennis_toplevel *toplevel) {
 	for (int i = 0; i < 3; i++) {
 		struct wlr_scene_buffer *button =
 			wlr_scene_buffer_create(toplevel->titlebar, tt.traffic[i]);
-		/* 버튼 텍스처는 이미 원형(구면)이라 반경 불필요. */
+		/* 버튼 텍스처는 레퍼런스 이미지 그대로 원형이라 반경 불필요. */
 		wlr_scene_node_set_position(&button->node, titlebar_button_x(i),
 			TITLEBAR_BTN_TOP);
 		toplevel->traffic[i] = button;
-		/* 호버 글리프 — 처음엔 숨김. */
-		struct wlr_scene_buffer *glyph =
-			wlr_scene_buffer_create(toplevel->titlebar, tt.glyph[i]);
-		wlr_scene_node_set_position(&glyph->node, titlebar_button_x(i),
-			TITLEBAR_BTN_TOP);
-		wlr_scene_node_set_enabled(&glyph->node, false);
-		toplevel->glyph[i] = glyph;
 	}
 	wlr_scene_node_set_enabled(&toplevel->titlebar->node, false);
 }

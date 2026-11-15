@@ -30,7 +30,6 @@ CIRCLES = {
 }
 
 BAR_COLOR = (0x40, 0x40, 0x40)
-GLYPH = (70, 70, 70)
 
 
 def bgr(col):
@@ -84,29 +83,6 @@ def make_bar(h=BAR_H, w=BAR_W):
     return w, h, px
 
 
-def draw_glyph(cname, w=BTN, h=BTN):
-    px = bytearray(w * h * 4)
-    c = 5
-    def put(x, y):
-        if 0 <= x < w and 0 <= y < h:
-            o = (y * w + x) * 4
-            px[o:o + 3] = bytes(bgr(GLYPH))
-            px[o + 3] = 255
-    if cname == 'close':
-        for i in range(-2, 3):
-            put(c + i, c + i); put(c - i, c - i)
-            put(c + i, c - i); put(c - i, c + i)
-    elif cname == 'minimize':
-        for x in range(3, 9):
-            put(x, 5); put(x, 6)
-    elif cname == 'maximize':
-        for x in range(4, 8):
-            put(x, 4); put(x, 7)
-        for y in range(4, 8):
-            put(4, y); put(7, y)
-    return px
-
-
 def to_header(name, w, h, px, out):
     out.append(f"static const unsigned char {name}_PIXELS[] = {{")
     n = 0
@@ -143,9 +119,6 @@ def main():
     for cname in ('close', 'minimize', 'maximize'):
         cx, cy, r = CIRCLES[cname]
         to_header(f'traffic_{cname}', *sample_circle(source, cx, cy, r), out)
-
-    for cname in ('close', 'minimize', 'maximize'):
-        to_header(f'glyph_{cname}', BTN, BTN, draw_glyph(cname), out)
 
     out.append("#endif")
     print("\n".join(out))
